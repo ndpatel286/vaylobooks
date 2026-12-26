@@ -63,10 +63,18 @@
   .chip.draft{background:#eef1f7;color:var(--muted)} .chip.sent{background:#e3ecfd;color:#2456a6}
   .chip.paid{background:#e6f7f4;color:var(--green)} .chip.overdue{background:#fdecea;color:var(--red)}
   .chip.cancelled{background:#eee;color:#888;text-decoration:line-through}
-  .lineitem{display:grid;grid-template-columns:2.2fr .6fr .9fr 1.2fr .9fr auto;gap:8px;margin-bottom:8px;align-items:end}
+  .chip.unpaid{background:#fdf3e0;color:var(--amber)} .chip.partial{background:#e3ecfd;color:#2456a6}
+  .chip.active{background:#e6f7f4;color:var(--green)} .chip.paused{background:#eef1f7;color:var(--muted)}
+  .chip.accepted{background:#e6f7f4;color:var(--green)} .chip.declined{background:#fdecea;color:var(--red)}
+  .chip.expired{background:#eee;color:#888} .chip.converted{background:#efe9fd;color:#5b3ea8}
+  .lineitem{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#fbfcfe}
+  .lirow{display:flex;gap:8px;flex-wrap:wrap}
+  .lirow>*{flex:1;min-width:96px}
+  .lirow .grow{flex:2.4}
+  .lirow .fixed{flex:0 0 auto;min-width:0}
   .lineitem label{margin:0 0 3px}
+  #bizLogo{max-height:38px;max-width:150px;background:#fff;border-radius:6px;padding:2px}
   @media (max-width:720px){
-    .lineitem{grid-template-columns:1fr 1fr}
     .hero h1{font-size:29px}
     nav.mainnav button{padding:8px 8px;font-size:14px}
     table.list th:nth-child(3),table.list td:nth-child(3){display:none}
@@ -81,14 +89,20 @@
 </head>
 <body>
 
-<header class="topbar">
+<header class="topbar" id="topbar">
+  <img id="bizLogo" class="hidden" alt="">
   <a class="logo" href="/">Vaylo<span>Books</span></a>
   <nav class="mainnav hidden" id="appNav">
     <button data-view="dashboard">Dashboard</button>
     <button data-view="invoices">Invoices</button>
+    <button data-view="estimates">Estimates</button>
+    <button data-view="recurring">Recurring</button>
     <button data-view="customers">Customers</button>
+    <button data-view="bills">Bills</button>
+    <button data-view="vendors">Vendors</button>
     <button data-view="expenses">Expenses</button>
     <button data-view="incomes">Income</button>
+    <button data-view="products">Products</button>
     <button data-view="reports">Reports</button>
     <button data-view="settings">Settings</button>
     <button id="logoutBtn">Log out</button>
@@ -178,6 +192,9 @@ $('#modal').addEventListener('click', e => { if(e.target.id==='modal') closeModa
 let ME = null;
 let TAX = { table:{}, options:[] };
 let CUSTOMERS = [];
+let VENDORS = [];
+let PRODUCTS = [];
+let CURRENT_BIZ = null;
 let currentView = 'dashboard';
 
 /* ---------------- auth ---------------- */
@@ -234,10 +251,27 @@ $('#resetForm').addEventListener('submit', async e => {
 $('#logoutBtn').addEventListener('click', async () => { await apiSend('/api/logout','POST',{}).catch(()=>{}); location.href='/'; });
 
 /* ---------------- app boot & navigation ---------------- */
+function applyBranding(){
+  const b = CURRENT_BIZ || {};
+  const img = $('#bizLogo');
+  if(b.logoFile){ img.src = '/api/business/logo'; img.classList.remove('hidden'); }
+  else { img.classList.add('hidden'); img.removeAttribute('src'); }
+  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '';
+  $('#topbar').style.borderBottom = accent ? ('3px solid ' + accent) : '';
+  if(accent) document.documentElement.style.setProperty('--teal', accent);
+}
+async function refreshLookups(){
+  const c = await apiGet('/api/customers'); CUSTOMERS = c.customers;
+  const v = await apiGet('/api/vendors'); VENDORS = v.vendors;
+  const p = await apiGet('/api/products'); PRODUCTS = p.products;
+  const e = await apiGet('/api/expenses'); CATEGORIES = e.categories || CATEGORIES;
+}
 async function bootApp(){
   ME = await apiGet('/api/me');
   TAX = await apiGet('/api/taxrates');
-  const c = await apiGet('/api/customers'); CUSTOMERS = c.customers;
+  const b = await apiGet('/api/business'); CURRENT_BIZ = b.business;
+  await refreshLookups();
+  applyBranding();
   $('#landing').classList.add('hidden');
   $('#app').classList.remove('hidden');
   $('#appNav').classList.remove('hidden');
@@ -246,8 +280,10 @@ async function bootApp(){
 function go(view){
   currentView = view;
   $$('#appNav button[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view===view));
-  ({dashboard: renderDashboard, invoices: renderInvoices, customers: renderCustomers,
-    expenses: renderExpenses, incomes: renderIncomes, reports: renderReports,
+  ({dashboard: renderDashboard, invoices: renderInvoices, estimates: renderEstimates,
+    recurring: renderRecurring, customers: renderCustomers, bills: renderBills,
+    vendors: renderVendors, expenses: renderExpenses, incomes: renderIncomes,
+    products: renderProducts, reports: renderReports,
     settings: renderSettings}[view] || renderDashboard)();
 }
 $$('#appNav button[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
@@ -266,8 +302,8 @@ async function renderDashboard(){
     '<div class="statgrid">' +
       '<div class="stat"><div class="k">Money in — this month</div><div class="v">'+fmt(d.month.moneyInCents)+'</div><div class="s">Payments &amp; income received</div></div>' +
       '<div class="stat"><div class="k">Money out — this month</div><div class="v">'+fmt(d.month.moneyOutCents)+'</div><div class="s">Expenses paid</div></div>' +
-      '<div class="stat"><div class="k">Waiting to be paid</div><div class="v">'+fmt(d.outstandingCents)+'</div><div class="s">Open invoice balances</div></div>' +
-      '<div class="stat"><div class="k">Overdue</div><div class="v">'+fmt(d.overdueCents)+'</div><div class="s">'+d.overdueCount+' invoice'+(d.overdueCount===1?'':'s')+' past due</div></div>' +
+      '<div class="stat"><div class="k">Owed to you</div><div class="v">'+fmt(d.outstandingCents)+'</div><div class="s">Open invoice balances · '+fmt(d.overdueCents)+' overdue ('+d.overdueCount+' invoice'+(d.overdueCount===1?'':'s')+')</div></div>' +
+      '<div class="stat"><div class="k">You owe</div><div class="v">'+fmt(d.billsOutstandingCents||0)+'</div><div class="s">Unpaid bills · '+fmt(d.billsOverdueCents||0)+' overdue ('+(d.billsOverdueCount||0)+' bill'+(d.billsOverdueCount===1?'':'s')+')</div></div>' +
       '<div class="stat"><div class="k">GST/HST owing — this quarter</div><div class="v">'+fmt(d.quarterTaxNetCents)+'</div><div class="s">'+(d.quarterTaxNetCents<0?'You are in a refund position':'Estimate so far this quarter')+'</div></div>' +
       '<div class="stat"><div class="k">Money in — this quarter</div><div class="v">'+fmt(d.quarter.moneyInCents)+'</div><div class="s">Money out: '+fmt(d.quarter.moneyOutCents)+'</div></div>' +
     '</div>' +
@@ -284,7 +320,8 @@ async function renderCustomers(){
     '<tr><td><strong>'+esc(x.name)+'</strong>'+(x.contact?'<br><span class="small muted">'+esc(x.contact)+'</span>':'')+'</td>' +
     '<td>'+esc(x.email||'')+'<br><span class="small muted">'+esc(x.phone||'')+'</span></td>' +
     '<td>'+esc(x.address||'')+'</td>' +
-    '<td class="right"><button class="btn secondary small" onclick="customerForm(\''+x.id+'\')">Edit</button> ' +
+    '<td class="right"><button class="btn secondary small" onclick="statementForm(\''+x.id+'\')">Statement</button> ' +
+    '<button class="btn secondary small" onclick="customerForm(\''+x.id+'\')">Edit</button> ' +
     '<button class="btn danger small" onclick="customerDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
   $('#viewRoot').innerHTML = head('Customers', '<button class="btn" onclick="customerForm()">+ New customer</button>') +
     '<div class="card">' + (rows ? '<table class="list"><tr><th>Name</th><th>Contact</th><th>Address</th><th></th></tr>'+rows+'</table>'
@@ -313,6 +350,23 @@ async function customerDelete(id){
   await apiSend('/api/customers/'+id,'DELETE',{});
   renderCustomers();
 }
+function statementForm(id){
+  const x = CUSTOMERS.find(c => c.id===id) || {};
+  openModal('<h2>Statement — '+esc(x.name||'')+'</h2>' +
+    '<label>Statement type</label><select id="stMode"><option value="outstanding">Outstanding invoices</option><option value="activity">Account activity</option></select>' +
+    '<div class="row"><div><label>From (activity only)</label><input id="stFrom" type="date"></div>' +
+    '<div><label>To (activity only)</label><input id="stTo" type="date"></div></div>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="statementOpen(\''+id+'\')">Open printable statement</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+function statementOpen(id){
+  const mode = $('#stMode').value;
+  const from = $('#stFrom').value, to = $('#stTo').value;
+  let url = '/statement/'+id+'?mode='+mode;
+  if(mode==='activity' && from) url += '&from='+from;
+  if(mode==='activity' && to) url += '&to='+to;
+  window.open(url, '_blank');
+}
 
 /* ---------------- invoices ---------------- */
 let INVOICES = [];
@@ -335,83 +389,165 @@ async function renderInvoices(){
 function taxOptionSelect(selectedId){
   return TAX.options.map(o => '<option value="'+esc(o.id)+'"'+(o.id===selectedId?' selected':'')+'>'+esc(o.label)+'</option>').join('');
 }
-function lineRow(line){
-  const opt = line && line._optId ? line._optId : 'full';
-  return '<div class="lineitem">' +
-    '<div><label>Description</label><input class="li-desc" value="'+esc(line?line.description:'')+'"></div>' +
-    '<div><label>Qty</label><input class="li-qty" type="number" step="any" value="'+esc(line?line.qty:1)+'"></div>' +
-    '<div><label>Unit price $</label><input class="li-price" type="number" step="0.01" value="'+esc(line?toDollars(line.unitPriceCents):'')+'"></div>' +
-    '<div><label>Tax</label><select class="li-tax">'+taxOptionSelect(opt)+'</select></div>' +
-    '<div><label>Amount</label><input class="li-amt" readonly value="'+(line?fmt(line.computedAmount||0):'$0.00')+'"></div>' +
-    '<div><button class="btn danger small" type="button" onclick="this.closest(\'.lineitem\').remove(); recalc()">✕</button></div>' +
-  '</div>';
-}
 function guessOptId(components){
   if(!components || !components.length) return 'none';
   const match = TAX.options.find(o => JSON.stringify(o.components)===JSON.stringify(components));
   return match ? match.id : 'full';
 }
-function recalc(){
-  let sub=0, taxAmt=0;
-  $$('.lineitem').forEach(row => {
-    const qty = parseFloat(row.querySelector('.li-qty').value)||0;
-    const price = toCents(row.querySelector('.li-price').value);
-    const amt = Math.round(qty*price);
-    const opt = TAX.options.find(o => o.id===row.querySelector('.li-tax').value) || {components:[]};
-    let t = 0; for(const c of opt.components) t += Math.round(amt*c.rate/100000);
-    row.querySelector('.li-amt').value = fmt(amt);
-    sub += amt; taxAmt += t;
+function productOptions(selectedId){
+  return '<option value="">— Pick a product / service —</option>' + PRODUCTS.map(p =>
+    '<option value="'+p.id+'"'+(p.id===selectedId?' selected':'')+'>'+esc(p.name)+' — '+fmt(p.priceCents)+'</option>').join('');
+}
+function categorySelect(selected){
+  const base = CATEGORIES.length ? CATEGORIES : ['Other'];
+  const all = base.concat(selected && !base.includes(selected) ? [selected] : []);
+  return all.map(c => '<option'+(c===selected?' selected':'')+'>'+esc(c)+'</option>').join('');
+}
+function lineRow(line, kind){
+  const opt = line && line._optId ? line._optId : (line ? guessOptId(line.taxComponents) : 'full');
+  return '<div class="lineitem">' +
+    '<div class="lirow"><div class="grow"><label>Product / service</label><select class="li-product">'+productOptions(line?line.productId:'')+'</select></div>' +
+    '<div class="fixed"><label>&nbsp;</label><button class="btn danger small" type="button" onclick="removeLine(this)">✕</button></div></div>' +
+    '<div class="lirow" style="margin-top:6px"><div class="grow"><label>Description</label><input class="li-desc" value="'+esc(line?line.description:'')+'"></div></div>' +
+    '<div class="lirow" style="margin-top:6px">' +
+    '<div><label>Qty</label><input class="li-qty" type="number" step="any" value="'+esc(line?line.qty:1)+'"></div>' +
+    '<div><label>Unit price $</label><input class="li-price" type="number" step="0.01" value="'+esc(line?toDollars(line.unitPriceCents):'')+'"></div>' +
+    '<div><label>Tax</label><select class="li-tax">'+taxOptionSelect(opt)+'</select></div>' +
+    (kind==='bill' ? '<div><label>Category</label><select class="li-cat">'+categorySelect(line?line.category:'Other')+'</select></div>' : '') +
+    '<div><label>Amount</label><input class="li-amt" readonly value="$0.00"></div>' +
+    '</div></div>';
+}
+function removeLine(btn){ btn.closest('.lineitem').remove(); recalc(); }
+function wireLine(row){
+  row.querySelectorAll('input, select').forEach(el => el.addEventListener('input', recalc));
+  const sel = row.querySelector('.li-product');
+  if(sel) sel.addEventListener('change', () => {
+    const p = PRODUCTS.find(x => x.id===sel.value);
+    if(!p) return;
+    row.querySelector('.li-desc').value = p.description || p.name;
+    row.querySelector('.li-price').value = toDollars(p.priceCents);
+    row.querySelector('.li-tax').value = guessOptId(p.taxComponents);
+    recalc();
   });
-  const el = $('#invTotals');
-  if(el) el.innerHTML = 'Subtotal '+fmt(sub)+' &nbsp;·&nbsp; Tax '+fmt(taxAmt)+' &nbsp;·&nbsp; <strong>Total '+fmt(sub+taxAmt)+'</strong>';
 }
-function invoiceForm(id){
-  const inv = INVOICES.find(i => i.id===id);
-  const biz = CURRENT_BIZ || {};
-  const custOpts = '<option value="">— Choose a customer —</option>' + CUSTOMERS.map(c =>
-    '<option value="'+c.id+'"'+(inv && inv.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
-  const lines = inv ? inv.computed.lines.map(l => lineRow(Object.assign({}, l, {_optId: guessOptId(l.taxComponents), computedAmount: l.amountCents}))).join('') : lineRow(null);
-  openModal('<h2>'+(id?'Edit invoice '+esc(inv.number):'New invoice')+'</h2><div class="error" id="mErr"></div>' +
-    '<label>Customer</label><select id="iCustomer">'+custOpts+'</select>' +
-    '<div class="row"><div><label>Issue date</label><input id="iIssue" type="date" value="'+esc(inv?inv.issueDate:today())+'"></div>' +
-    '<div><label>Due date</label><input id="iDue" type="date" value="'+esc(inv?inv.dueDate:'')+'"></div>' +
-    '<div><label>Status</label><select id="iStatus">' +
-      ['draft','sent','cancelled'].map(s => '<option value="'+s+'"'+(inv && inv.storedStatus===s?' selected':'')+'>'+(s==='sent'?'Sent (issued)':s[0].toUpperCase()+s.slice(1))+'</option>').join('') +
-    '</select></div></div>' +
-    '<label>Items</label><div id="lineItems">'+lines+'</div>' +
-    '<button class="btn secondary small" type="button" onclick="addLine()">+ Add item</button>' +
-    '<p id="invTotals" style="font-size:17px;margin:14px 0 0"></p>' +
-    '<label>Notes</label><textarea id="iNotes" rows="2">'+esc(inv?inv.notes||'':'')+'</textarea>' +
-    '<div class="row" style="margin-top:16px"><button class="btn" onclick="invoiceSave(\''+(id||'')+'\')">Save invoice</button>' +
-    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
-  $$('.lineitem input, .lineitem select').forEach(el => el.addEventListener('input', recalc));
-  recalc();
-}
-function addLine(){
+function wireAllLines(){ $$('.lineitem').forEach(wireLine); }
+function addLine(kind){
   const div = document.createElement('div');
-  div.innerHTML = lineRow(null);
+  div.innerHTML = lineRow(null, kind || 'invoice');
   const node = div.firstChild;
   $('#lineItems').appendChild(node);
-  node.querySelectorAll('input, select').forEach(el => el.addEventListener('input', recalc));
+  wireLine(node); recalc();
 }
-async function invoiceSave(id){
-  const lines = $$('.lineitem').map(row => {
+function linesEditor(lines, kind){
+  const list = (lines && lines.length) ? lines : [null];
+  const html = list.map(l => lineRow(l ? Object.assign({}, l, {_optId: guessOptId(l.taxComponents)}) : null, kind)).join('');
+  return '<label>Items</label><div id="lineItems">'+html+'</div>' +
+    '<button class="btn secondary small" type="button" onclick="addLine(\''+kind+'\')">+ Add item</button>' +
+    '<p id="invTotals" style="font-size:17px;margin:14px 0 0"></p>';
+}
+function collectLines(kind){
+  return $$('.lineitem').map(row => {
     const opt = TAX.options.find(o => o.id===row.querySelector('.li-tax').value) || {components:[], label:''};
-    return {
+    const line = {
       description: row.querySelector('.li-desc').value,
       qty: parseFloat(row.querySelector('.li-qty').value)||0,
       unitPriceCents: toCents(row.querySelector('.li-price').value),
       taxComponents: opt.components,
       taxLabel: opt.label,
+      productId: row.querySelector('.li-product').value,
     };
+    if(kind==='bill'){ const cat = row.querySelector('.li-cat'); line.category = cat ? cat.value : 'Other'; }
+    return line;
   }).filter(l => l.description || l.unitPriceCents);
+}
+function discountFromForm(){
+  const tEl = $('#dType'); if(!tEl) return null;
+  const t = tEl.value, v = $('#dValue').value;
+  if(t==='percent'){ const p = parseFloat(v)||0; return p>0 ? {type:'percent', percent:p, percentUnits: Math.round(p*1000)} : null; }
+  if(t==='amount'){ const a = toCents(v); return a>0 ? {type:'amount', amountCents:a} : null; }
+  return null;
+}
+function discountFields(discount){
+  let type = 'none', val = '';
+  if(discount && discount.type==='percent'){ type='percent'; val = discount.percentUnits/1000; }
+  if(discount && discount.type==='amount'){ type='amount'; val = toDollars(discount.amountCents); }
+  return '<div class="row"><div><label>Discount (before tax)</label><select id="dType">' +
+    '<option value="none"'+(type==='none'?' selected':'')+'>No discount</option>' +
+    '<option value="percent"'+(type==='percent'?' selected':'')+'>Percent %</option>' +
+    '<option value="amount"'+(type==='amount'?' selected':'')+'>Fixed amount $</option></select></div>' +
+    '<div><label>Discount value</label><input id="dValue" type="number" step="any" value="'+esc(val)+'"></div></div>';
+}
+function recalc(){
+  const rows = $$('.lineitem');
+  const amounts = rows.map(row => Math.round((parseFloat(row.querySelector('.li-qty').value)||0) * toCents(row.querySelector('.li-price').value)));
+  const sub = amounts.reduce((s,a)=>s+a,0);
+  const disc = discountFromForm();
+  let discTotal = 0;
+  if(disc && sub>0) discTotal = disc.type==='percent' ? Math.round(sub*disc.percentUnits/100000) : Math.min(disc.amountCents, sub);
+  let allocated = 0;
+  const lastPos = amounts.reduce((acc,a,i)=> a>0?i:acc, -1);
+  let taxAmt = 0;
+  rows.forEach((row, i) => {
+    let ld = 0;
+    if(discTotal>0 && amounts[i]>0){ ld = i===lastPos ? discTotal-allocated : Math.round(discTotal*amounts[i]/sub); allocated += ld; }
+    const discounted = amounts[i]-ld;
+    const opt = TAX.options.find(o => o.id===row.querySelector('.li-tax').value) || {components:[]};
+    let t = 0; for(const c of opt.components) t += Math.round(discounted*c.rate/100000);
+    taxAmt += t;
+    row.querySelector('.li-amt').value = fmt(amounts[i]);
+  });
+  const el = $('#invTotals');
+  if(el) el.innerHTML = 'Subtotal '+fmt(sub)+(discTotal>0 ? ' &nbsp;·&nbsp; Discount −'+fmt(discTotal) : '')+' &nbsp;·&nbsp; Tax '+fmt(taxAmt)+' &nbsp;·&nbsp; <strong>Total '+fmt(sub-discTotal+taxAmt)+'</strong>';
+}
+function duePresetApply(){
+  const p = $('#iDuePreset').value;
+  const issue = $('#iIssue').value;
+  if(!issue) return;
+  if(p==='receipt'){ $('#iDue').value = issue; return; }
+  const days = parseInt(p, 10);
+  if(!isNaN(days)){
+    const d = new Date(issue+'T12:00:00'); d.setDate(d.getDate()+days);
+    $('#iDue').value = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+}
+function duePresetField(){
+  return '<div><label>Due terms</label><select id="iDuePreset" onchange="duePresetApply()">' +
+    '<option value="">Set date myself</option><option value="receipt">Due on receipt</option>' +
+    '<option value="15">Net 15</option><option value="30">Net 30</option><option value="45">Net 45</option>' +
+    '<option value="60">Net 60</option><option value="90">Net 90</option></select></div>';
+}
+function invoiceForm(id){
+  const inv = INVOICES.find(i => i.id===id);
+  const custOpts = '<option value="">— Choose a customer —</option>' + CUSTOMERS.map(c =>
+    '<option value="'+c.id+'"'+(inv && inv.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+  openModal('<h2>'+(id?'Edit invoice '+esc(inv.number):'New invoice')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Customer</label><select id="iCustomer">'+custOpts+'</select>' +
+    '<div class="row"><div><label>Issue date</label><input id="iIssue" type="date" value="'+esc(inv?inv.issueDate:today())+'"></div>' +
+    duePresetField() +
+    '<div><label>Due date</label><input id="iDue" type="date" value="'+esc(inv?inv.dueDate:'')+'"></div>' +
+    '<div><label>Status</label><select id="iStatus">' +
+      ['draft','sent','cancelled'].map(s => '<option value="'+s+'"'+(inv && inv.storedStatus===s?' selected':'')+'>'+(s==='sent'?'Sent (issued)':s[0].toUpperCase()+s.slice(1))+'</option>').join('') +
+    '</select></div></div>' +
+    '<div class="row"><div><label>P.O. number (optional)</label><input id="iPO" value="'+esc(inv?inv.poNumber||'':'')+'"></div></div>' +
+    linesEditor(inv ? inv.computed.lines : null, 'invoice') +
+    discountFields(inv ? inv.discount : null) +
+    '<label>Notes</label><textarea id="iNotes" rows="2">'+esc(inv?inv.notes||'':'')+'</textarea>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="invoiceSave(\''+(id||'')+'\')">Save invoice</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+  wireAllLines();
+  ['dType','dValue'].forEach(i => { const el = document.getElementById(i); if(el) el.addEventListener('input', recalc); });
+  recalc();
+}
+async function invoiceSave(id){
   const body = {
     customerId: $('#iCustomer').value,
     issueDate: $('#iIssue').value,
     dueDate: $('#iDue').value,
     storedStatus: $('#iStatus').value,
+    poNumber: $('#iPO').value,
+    discount: discountFromForm(),
     notes: $('#iNotes').value,
-    lines,
+    lines: collectLines('invoice'),
   };
   try{
     if(id) await apiSend('/api/invoices/'+id,'PUT',body); else await apiSend('/api/invoices','POST',body);
@@ -425,9 +561,10 @@ async function invoiceOpen(id){
   const taxRows = c.taxBreakdown.map(t => '<tr><td colspan="3">'+esc(t.name)+' tax</td><td class="right">'+fmt(t.taxCents)+'</td></tr>').join('');
   const payRows = (inv.payments||[]).map(p => '<tr><td>'+esc(p.date)+'</td><td>'+esc(p.method)+'</td><td class="right">'+fmt(p.amountCents)+'</td><td class="right"><button class="btn danger small" onclick="paymentDelete(\''+inv.id+'\',\''+p.id+'\')">Remove</button></td></tr>').join('');
   openModal('<h2>Invoice '+esc(inv.number)+' &nbsp;'+statusChip(c.status)+'</h2>' +
-    '<p class="muted" style="margin-top:0">'+esc(inv.customerName||'')+' · Issued '+esc(inv.issueDate)+' · Due '+esc(inv.dueDate||'—')+'</p>' +
+    '<p class="muted" style="margin-top:0">'+esc(inv.customerName||'')+' · Issued '+esc(inv.issueDate)+' · Due '+esc(inv.dueDate||'—')+(inv.poNumber?' · P.O. '+esc(inv.poNumber):'')+'</p>' +
     '<table class="list"><tr><th>Item</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right">Amount</th></tr>'+lineRows+
-    '<tr><td colspan="3">Subtotal</td><td class="right">'+fmt(c.subtotalCents)+'</td></tr>'+taxRows+
+    '<tr><td colspan="3">Subtotal</td><td class="right">'+fmt(c.subtotalCents)+'</td></tr>'+
+    (c.discountCents>0 ? '<tr><td colspan="3">Discount</td><td class="right">−'+fmt(c.discountCents)+'</td></tr><tr><td colspan="3">Subtotal after discount</td><td class="right">'+fmt(c.discountedSubtotalCents)+'</td></tr>' : '')+taxRows+
     '<tr><td colspan="3"><strong>Total</strong></td><td class="right"><strong>'+fmt(c.totalCents)+'</strong></td></tr>'+
     '<tr><td colspan="3">Paid</td><td class="right">'+fmt(c.paidCents)+'</td></tr>'+
     '<tr><td colspan="3"><strong>Balance due</strong></td><td class="right"><strong>'+fmt(c.balanceCents)+'</strong></td></tr></table>' +
@@ -468,13 +605,347 @@ async function invoiceDelete(id){
   closeModal(); renderInvoices();
 }
 
+/* ---------------- estimates ---------------- */
+let ESTIMATES = [];
+async function renderEstimates(){
+  const r = await apiGet('/api/estimates');
+  ESTIMATES = r.estimates.slice().sort((a,b)=> (b.issueDate||'').localeCompare(a.issueDate||'') || (b.createdAt||'').localeCompare(a.createdAt||''));
+  const rows = ESTIMATES.map(e => {
+    const c = e.computed;
+    return '<tr><td><strong>'+esc(e.number)+'</strong><br><span class="small muted">'+esc(e.issueDate)+'</span></td>' +
+      '<td>'+esc(e.customerName||'')+'</td>' +
+      '<td>'+esc(e.validUntil||'—')+'</td>' +
+      '<td>'+statusChip(c.status)+'</td>' +
+      '<td class="right">'+fmt(c.totalCents)+'</td>' +
+      '<td class="right"><button class="btn secondary small" onclick="estimateOpen(\''+e.id+'\')">Open</button></td></tr>';
+  }).join('');
+  $('#viewRoot').innerHTML = head('Estimates', '<button class="btn" onclick="estimateForm()">+ New estimate</button>') +
+    '<p class="muted">Quotes for customers. When a customer says yes, convert the estimate into a draft invoice in one tap.</p>' +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Estimate</th><th>Customer</th><th>Valid until</th><th>Status</th><th class="right">Total</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No estimates yet.</p>') + '</div>';
+}
+function estimateForm(id){
+  const e = ESTIMATES.find(x => x.id===id);
+  const custOpts = '<option value="">— Choose a customer —</option>' + CUSTOMERS.map(c =>
+    '<option value="'+c.id+'"'+(e && e.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+  openModal('<h2>'+(id?'Edit estimate '+esc(e.number):'New estimate')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Customer</label><select id="iCustomer">'+custOpts+'</select>' +
+    '<div class="row"><div><label>Estimate date</label><input id="iIssue" type="date" value="'+esc(e?e.issueDate:today())+'"></div>' +
+    '<div><label>Valid until</label><input id="eValid" type="date" value="'+esc(e?e.validUntil||'':'')+'"></div>' +
+    '<div><label>Status</label><select id="iStatus">' +
+      ['draft','sent','accepted','declined'].map(s => '<option value="'+s+'"'+(e && e.storedStatus===s?' selected':'')+'>'+s[0].toUpperCase()+s.slice(1)+'</option>').join('') +
+    '</select></div></div>' +
+    linesEditor(e ? e.computed.lines : null, 'estimate') +
+    discountFields(e ? e.discount : null) +
+    '<label>Notes</label><textarea id="iNotes" rows="2">'+esc(e?e.notes||'':'')+'</textarea>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="estimateSave(\''+(id||'')+'\')">Save estimate</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+  wireAllLines();
+  ['dType','dValue'].forEach(i => { const el = document.getElementById(i); if(el) el.addEventListener('input', recalc); });
+  recalc();
+}
+async function estimateSave(id){
+  const body = {
+    customerId: $('#iCustomer').value,
+    issueDate: $('#iIssue').value,
+    validUntil: $('#eValid').value,
+    storedStatus: $('#iStatus').value,
+    discount: discountFromForm(),
+    notes: $('#iNotes').value,
+    lines: collectLines('estimate'),
+  };
+  try{
+    if(id) await apiSend('/api/estimates/'+id,'PUT',body); else await apiSend('/api/estimates','POST',body);
+    closeModal(); renderEstimates();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function estimateOpen(id){
+  const r = await apiGet('/api/estimates/'+id);
+  const e = r.estimate; const c = e.computed;
+  const lineRows = c.lines.map(l => '<tr><td>'+esc(l.description)+'</td><td class="right">'+esc(l.qty)+'</td><td class="right">'+fmt(l.unitPriceCents)+'</td><td class="right">'+fmt(l.amountCents)+'</td></tr>').join('');
+  const taxRows = c.taxBreakdown.map(t => '<tr><td colspan="3">'+esc(t.name)+' tax</td><td class="right">'+fmt(t.taxCents)+'</td></tr>').join('');
+  openModal('<h2>Estimate '+esc(e.number)+' &nbsp;'+statusChip(c.status)+'</h2>' +
+    '<p class="muted" style="margin-top:0">'+esc(e.customerName||'')+' · '+esc(e.issueDate)+' · Valid until '+esc(e.validUntil||'—')+'</p>' +
+    '<table class="list"><tr><th>Item</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right">Amount</th></tr>'+lineRows+
+    '<tr><td colspan="3">Subtotal</td><td class="right">'+fmt(c.subtotalCents)+'</td></tr>'+
+    (c.discountCents>0 ? '<tr><td colspan="3">Discount</td><td class="right">−'+fmt(c.discountCents)+'</td></tr>' : '')+taxRows+
+    '<tr><td colspan="3"><strong>Total</strong></td><td class="right"><strong>'+fmt(c.totalCents)+'</strong></td></tr></table>' +
+    (e.notes ? '<p><strong>Notes:</strong> '+esc(e.notes)+'</p>' : '') +
+    '<div class="row" style="margin-top:20px">' +
+      (e.storedStatus!=='converted' ? '<button class="btn" onclick="estimateConvert(\''+e.id+'\')">Convert to invoice</button>' : '') +
+      (e.storedStatus!=='converted' ? '<button class="btn secondary" onclick="estimateForm(\''+e.id+'\')">Edit</button>' : '<span class="small muted" style="align-self:center">Converted to a draft invoice.</span>') +
+      '<button class="btn danger" onclick="estimateDelete(\''+e.id+'\')">Delete</button>' +
+      '<button class="btn secondary" onclick="closeModal()">Close</button>' +
+    '</div>');
+}
+async function estimateConvert(id){
+  try{
+    const r = await apiSend('/api/estimates/'+id+'/convert','POST',{});
+    closeModal(); renderEstimates();
+    alert('Converted — draft invoice '+r.invoice.number+' was created with the same totals.');
+  }catch(err){ alert(err.message); }
+}
+async function estimateDelete(id){
+  if(!confirm('Delete this estimate?')) return;
+  await apiSend('/api/estimates/'+id,'DELETE',{});
+  closeModal(); renderEstimates();
+}
+
+/* ---------------- bills & vendors ---------------- */
+let BILLS = [];
+async function renderBills(){
+  const r = await apiGet('/api/bills');
+  BILLS = r.bills.slice().sort((a,b)=> (b.issueDate||'').localeCompare(a.issueDate||'') || (b.createdAt||'').localeCompare(a.createdAt||''));
+  const rows = BILLS.map(b => {
+    const c = b.computed;
+    return '<tr><td><strong>'+esc(b.number||'—')+'</strong><br><span class="small muted">'+esc(b.issueDate)+'</span></td>' +
+      '<td>'+esc(b.vendorName||'')+'</td>' +
+      '<td>'+statusChip(c.status)+'</td>' +
+      '<td class="right">'+fmt(c.totalCents)+'</td>' +
+      '<td class="right">'+(c.balanceCents>0 ? fmt(c.balanceCents) : '—')+'</td>' +
+      '<td class="right"><button class="btn secondary small" onclick="billOpen(\''+b.id+'\')">Open</button></td></tr>';
+  }).join('');
+  $('#viewRoot').innerHTML = head('Bills', '<button class="btn" onclick="billForm()">+ New bill</button>') +
+    '<p class="muted">Bills you have to pay. Their lines count as expenses in your reports, and the GST/HST on them counts as a credit — automatically.</p>' +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Bill</th><th>Vendor</th><th>Status</th><th class="right">Total</th><th class="right">Balance</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No bills yet.</p>') + '</div>';
+}
+function billForm(id){
+  const b = BILLS.find(x => x.id===id);
+  const vendOpts = '<option value="">— Choose a vendor —</option>' + VENDORS.map(v =>
+    '<option value="'+v.id+'"'+(b && b.vendorId===v.id?' selected':'')+'>'+esc(v.name)+'</option>').join('');
+  openModal('<h2>'+(id?'Edit bill':'New bill')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Vendor</label><select id="blVendor">'+vendOpts+'</select>' +
+    '<div class="row"><div><label>Bill number</label><input id="blNumber" value="'+esc(b?b.number||'':'')+'"></div>' +
+    '<div><label>Bill date</label><input id="blIssue" type="date" value="'+esc(b?b.issueDate:today())+'"></div>' +
+    '<div><label>Due date</label><input id="blDue" type="date" value="'+esc(b?b.dueDate||'':'')+'"></div>' +
+    '<div><label>Status</label><select id="blStatus">' +
+      '<option value="active"'+(b && b.storedStatus==='active'?' selected':'')+'>Recorded (to pay)</option>' +
+      '<option value="draft"'+(b && b.storedStatus==='draft'?' selected':'')+'>Draft</option>' +
+    '</select></div></div>' +
+    linesEditor(b ? b.computed.lines : null, 'bill') +
+    '<label>Notes</label><textarea id="blNotes" rows="2">'+esc(b?b.notes||'':'')+'</textarea>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="billSave(\''+(id||'')+'\')">Save bill</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+  wireAllLines(); recalc();
+}
+async function billSave(id){
+  const body = {
+    vendorId: $('#blVendor').value,
+    number: $('#blNumber').value,
+    issueDate: $('#blIssue').value,
+    dueDate: $('#blDue').value,
+    storedStatus: $('#blStatus').value,
+    notes: $('#blNotes').value,
+    lines: collectLines('bill'),
+  };
+  try{
+    if(id) await apiSend('/api/bills/'+id,'PUT',body); else await apiSend('/api/bills','POST',body);
+    closeModal(); renderBills();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function billOpen(id){
+  const r = await apiGet('/api/bills/'+id);
+  const b = r.bill; const c = b.computed;
+  const lineRows = c.lines.map(l => '<tr><td>'+esc(l.description)+'</td><td>'+esc(l.category||'Other')+'</td><td class="right">'+esc(l.qty)+'</td><td class="right">'+fmt(l.unitPriceCents)+'</td><td class="right">'+fmt(l.amountCents)+'</td></tr>').join('');
+  const taxRows = c.taxBreakdown.map(t => '<tr><td colspan="4">'+esc(t.name)+' tax</td><td class="right">'+fmt(t.taxCents)+'</td></tr>').join('');
+  const payRows = (b.payments||[]).map(p => '<tr><td>'+esc(p.date)+'</td><td>'+esc(p.method)+'</td><td class="right">'+fmt(p.amountCents)+'</td><td class="right"><button class="btn danger small" onclick="billPaymentDelete(\''+b.id+'\',\''+p.id+'\')">Remove</button></td></tr>').join('');
+  openModal('<h2>Bill '+esc(b.number||'')+' &nbsp;'+statusChip(c.status)+'</h2>' +
+    '<p class="muted" style="margin-top:0">'+esc(b.vendorName||'')+' · '+esc(b.issueDate)+' · Due '+esc(b.dueDate||'—')+'</p>' +
+    '<table class="list"><tr><th>Item</th><th>Category</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right">Amount</th></tr>'+lineRows+
+    '<tr><td colspan="4">Subtotal</td><td class="right">'+fmt(c.subtotalCents)+'</td></tr>'+taxRows+
+    '<tr><td colspan="4"><strong>Total</strong></td><td class="right"><strong>'+fmt(c.totalCents)+'</strong></td></tr>'+
+    '<tr><td colspan="4">Paid</td><td class="right">'+fmt(c.paidCents)+'</td></tr>'+
+    '<tr><td colspan="4"><strong>Balance owing</strong></td><td class="right"><strong>'+fmt(c.balanceCents)+'</strong></td></tr></table>' +
+    (b.notes ? '<p><strong>Notes:</strong> '+esc(b.notes)+'</p>' : '') +
+    '<h2 style="margin-top:18px">Payments made</h2>' +
+    (payRows ? '<table class="list"><tr><th>Date</th><th>Method</th><th class="right">Amount</th><th></th></tr>'+payRows+'</table>' : '<p class="muted">No payments recorded yet.</p>') +
+    (c.balanceCents>0 && b.storedStatus!=='cancelled' ?
+      '<div class="row"><div><label>Payment amount $</label><input id="payAmt" type="number" step="0.01" value="'+toDollars(c.balanceCents)+'"></div>' +
+      '<div><label>Date</label><input id="payDate" type="date" value="'+today()+'"></div>' +
+      '<div><label>Method</label><select id="payMethod"><option>E-transfer</option><option>Cash</option><option>Cheque</option><option>Card</option><option>Bank transfer</option><option>Other</option></select></div></div>' +
+      '<button class="btn" style="margin-top:10px" onclick="billPaymentAdd(\''+b.id+'\')">Record payment</button>' : '') +
+    '<div class="row" style="margin-top:20px">' +
+      '<button class="btn secondary" onclick="billForm(\''+b.id+'\')">Edit</button>' +
+      '<button class="btn danger" onclick="billDelete(\''+b.id+'\')">Delete</button>' +
+      '<button class="btn secondary" onclick="closeModal()">Close</button>' +
+    '</div>');
+}
+async function billPaymentAdd(billId){
+  try{
+    await apiSend('/api/bills/'+billId+'/payments','POST',{ amountCents: toCents($('#payAmt').value), date: $('#payDate').value, method: $('#payMethod').value });
+    closeModal(); renderBills();
+  }catch(err){ alert(err.message); }
+}
+async function billPaymentDelete(billId, paymentId){
+  if(!confirm('Remove this payment?')) return;
+  await api('/api/bills/'+billId+'/payments?paymentId='+encodeURIComponent(paymentId), {method:'DELETE'});
+  closeModal(); renderBills();
+}
+async function billDelete(id){
+  if(!confirm('Delete this bill? This cannot be undone.')) return;
+  await apiSend('/api/bills/'+id,'DELETE',{});
+  closeModal(); renderBills();
+}
+
+async function renderVendors(){
+  const r = await apiGet('/api/vendors'); VENDORS = r.vendors;
+  const rows = VENDORS.map(x =>
+    '<tr><td><strong>'+esc(x.name)+'</strong>'+(x.contact?'<br><span class="small muted">'+esc(x.contact)+'</span>':'')+'</td>' +
+    '<td>'+esc(x.email||'')+'<br><span class="small muted">'+esc(x.phone||'')+'</span></td>' +
+    '<td>'+esc(x.address||'')+'</td>' +
+    '<td class="right"><button class="btn secondary small" onclick="vendorForm(\''+x.id+'\')">Edit</button> ' +
+    '<button class="btn danger small" onclick="vendorDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
+  $('#viewRoot').innerHTML = head('Vendors', '<button class="btn" onclick="vendorForm()">+ New vendor</button>') +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Name</th><th>Contact</th><th>Address</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No vendors yet — add the people and companies you buy from.</p>') + '</div>';
+}
+function vendorForm(id){
+  const x = VENDORS.find(v => v.id===id) || {};
+  openModal('<h2>'+(id?'Edit vendor':'New vendor')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Vendor name</label><input id="vName" value="'+esc(x.name||'')+'">' +
+    '<label>Contact person</label><input id="vContact" value="'+esc(x.contact||'')+'">' +
+    '<div class="row"><div><label>Email</label><input id="vEmail" value="'+esc(x.email||'')+'"></div>' +
+    '<div><label>Phone</label><input id="vPhone" value="'+esc(x.phone||'')+'"></div></div>' +
+    '<label>Address</label><textarea id="vAddress" rows="2">'+esc(x.address||'')+'</textarea>' +
+    '<label>Notes</label><input id="vNotes" value="'+esc(x.notes||'')+'">' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="vendorSave(\''+(id||'')+'\')">Save vendor</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+async function vendorSave(id){
+  const body = { name: $('#vName').value, contact: $('#vContact').value, email: $('#vEmail').value, phone: $('#vPhone').value, address: $('#vAddress').value, notes: $('#vNotes').value };
+  try{
+    if(id) await apiSend('/api/vendors/'+id,'PUT',body); else await apiSend('/api/vendors','POST',body);
+    await refreshLookups(); closeModal(); renderVendors();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function vendorDelete(id){
+  if(!confirm('Delete this vendor? Bills already made for them will keep their name.')) return;
+  await apiSend('/api/vendors/'+id,'DELETE',{});
+  await refreshLookups(); renderVendors();
+}
+
+/* ---------------- products & services ---------------- */
+async function renderProducts(){
+  const r = await apiGet('/api/products'); PRODUCTS = r.products;
+  const rows = PRODUCTS.map(p =>
+    '<tr><td><strong>'+esc(p.name)+'</strong>'+(p.description?'<br><span class="small muted">'+esc(p.description)+'</span>':'')+'</td>' +
+    '<td>'+(p.type==='product'?'Product':'Service')+'</td>' +
+    '<td>'+esc(p.taxLabel||'—')+'</td>' +
+    '<td class="right">'+fmt(p.priceCents)+'</td>' +
+    '<td class="right"><button class="btn secondary small" onclick="productForm(\''+p.id+'\')">Edit</button> ' +
+    '<button class="btn danger small" onclick="productDelete(\''+p.id+'\')">Delete</button></td></tr>').join('');
+  $('#viewRoot').innerHTML = head('Products & services', '<button class="btn" onclick="productForm()">+ New item</button>') +
+    '<p class="muted">Your reusable items. Pick one while making an invoice, estimate or bill and the price and tax fill in for you — you can still change anything.</p>' +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Item</th><th>Type</th><th>Tax</th><th class="right">Price</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No products or services yet.</p>') + '</div>';
+}
+function productForm(id){
+  const p = PRODUCTS.find(x => x.id===id) || {};
+  const opt = p.taxComponents ? guessOptId(p.taxComponents) : 'full';
+  openModal('<h2>'+(id?'Edit item':'New product / service')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Name</label><input id="pName" value="'+esc(p.name||'')+'">' +
+    '<label>Description (fills the line description)</label><input id="pDesc" value="'+esc(p.description||'')+'">' +
+    '<div class="row"><div><label>Default price $</label><input id="pPrice" type="number" step="0.01" value="'+(p.priceCents!=null?toDollars(p.priceCents):'')+'"></div>' +
+    '<div><label>Type</label><select id="pType"><option value="service"'+(p.type!=='product'?' selected':'')+'>Service</option><option value="product"'+(p.type==='product'?' selected':'')+'>Product</option></select></div>' +
+    '<div><label>Default tax</label><select id="pTax">'+taxOptionSelect(opt)+'</select></div></div>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="productSave(\''+(id||'')+'\')">Save item</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+async function productSave(id){
+  const opt = TAX.options.find(o => o.id===$('#pTax').value) || {components:[], label:''};
+  const body = { name: $('#pName').value, description: $('#pDesc').value, priceCents: toCents($('#pPrice').value),
+    type: $('#pType').value, taxComponents: opt.components, taxLabel: opt.label };
+  try{
+    if(id) await apiSend('/api/products/'+id,'PUT',body); else await apiSend('/api/products','POST',body);
+    await refreshLookups(); closeModal(); renderProducts();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function productDelete(id){
+  if(!confirm('Delete this item? Lines already on invoices keep their details.')) return;
+  await apiSend('/api/products/'+id,'DELETE',{});
+  await refreshLookups(); renderProducts();
+}
+
+/* ---------------- recurring invoices ---------------- */
+let RECURRING = [];
+const FREQ_LABEL = { weekly:'Weekly', biweekly:'Every 2 weeks', monthly:'Monthly', quarterly:'Quarterly', yearly:'Yearly' };
+async function renderRecurring(){
+  const r = await apiGet('/api/recurring');
+  RECURRING = r.recurring;
+  const rows = RECURRING.map(t => {
+    const c = t.computed;
+    return '<tr><td><strong>'+esc(t.customerName||'')+'</strong><br><span class="small muted">From '+esc(t.startDate)+'</span></td>' +
+      '<td>'+esc(FREQ_LABEL[t.frequency]||t.frequency)+'</td>' +
+      '<td>'+statusChip(t.storedStatus)+'</td>' +
+      '<td>'+(t.nextDate?esc(t.nextDate):'—')+'</td>' +
+      '<td class="right">'+fmt(c.totalCents)+'</td>' +
+      '<td class="right"><button class="btn secondary small" onclick="recurringForm(\''+t.id+'\')">Edit</button> ' +
+      '<button class="btn danger small" onclick="recurringDelete(\''+t.id+'\')">Delete</button></td></tr>';
+  }).join('');
+  $('#viewRoot').innerHTML = head('Recurring invoices', '<button class="btn" onclick="recurringForm()">+ New template</button>') +
+    '<p class="muted">Templates that create a fresh <strong>draft</strong> invoice on schedule — you review and send each one. Due templates run when the app starts and whenever you open the dashboard.</p>' +
+    '<p><button class="btn secondary small" onclick="recurringGenerate()">Generate due invoices now</button></p>' +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Customer</th><th>Frequency</th><th>Status</th><th>Next invoice</th><th class="right">Amount</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No recurring templates yet.</p>') + '</div>';
+}
+function recurringForm(id){
+  const t = RECURRING.find(x => x.id===id);
+  const custOpts = '<option value="">— Choose a customer —</option>' + CUSTOMERS.map(c =>
+    '<option value="'+c.id+'"'+(t && t.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+  openModal('<h2>'+(id?'Edit recurring template':'New recurring template')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Customer</label><select id="rcCustomer">'+custOpts+'</select>' +
+    '<div class="row"><div><label>Frequency</label><select id="rcFreq">' +
+      Object.keys(FREQ_LABEL).map(f => '<option value="'+f+'"'+(t && t.frequency===f?' selected':'')+'>'+FREQ_LABEL[f]+'</option>').join('') +
+    '</select></div>' +
+    '<div><label>First invoice date</label><input id="rcStart" type="date" value="'+esc(t?t.startDate:today())+'"></div>' +
+    '<div><label>Status</label><select id="rcStatus"><option value="active"'+(t && t.storedStatus==='active'?' selected':'')+'>Active</option><option value="paused"'+(t && t.storedStatus==='paused'?' selected':'')+'>Paused</option></select></div></div>' +
+    '<div class="row"><div><label>End date (optional)</label><input id="rcEnd" type="date" value="'+esc(t?t.endDate||'':'')+'"></div>' +
+    '<div><label>Stop after this many invoices (optional)</label><input id="rcCount" type="number" min="0" value="'+esc(t&&t.count?t.count:'')+'"></div>' +
+    '<div><label>Days until due</label><input id="rcDue" type="number" min="0" value="'+esc(t?t.dueInDays:30)+'"></div></div>' +
+    linesEditor(t ? t.computed.lines : null, 'invoice') +
+    '<label>Notes</label><textarea id="rcNotes" rows="2">'+esc(t?t.notes||'':'')+'</textarea>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="recurringSave(\''+(id||'')+'\')">Save template</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+  wireAllLines(); recalc();
+}
+async function recurringSave(id){
+  const body = {
+    customerId: $('#rcCustomer').value,
+    frequency: $('#rcFreq').value,
+    startDate: $('#rcStart').value,
+    endDate: $('#rcEnd').value,
+    count: parseInt($('#rcCount').value, 10) || 0,
+    dueInDays: parseInt($('#rcDue').value, 10),
+    storedStatus: $('#rcStatus').value,
+    notes: $('#rcNotes').value,
+    lines: collectLines('invoice'),
+  };
+  try{
+    if(id) await apiSend('/api/recurring/'+id,'PUT',body); else await apiSend('/api/recurring','POST',body);
+    closeModal(); renderRecurring();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function recurringDelete(id){
+  if(!confirm('Delete this template? Invoices it already created stay as they are.')) return;
+  await apiSend('/api/recurring/'+id,'DELETE',{});
+  renderRecurring();
+}
+async function recurringGenerate(){
+  try{
+    const r = await apiSend('/api/recurring/generate-all','POST',{});
+    alert(r.created.length ? ('Created '+r.created.length+' draft invoice(s) — find them under Invoices.') : 'Nothing was due — no new invoices created.');
+    renderRecurring();
+  }catch(err){ alert(err.message); }
+}
+
 /* ---------------- expenses ---------------- */
 let EXPENSES = [], CATEGORIES = [];
 async function renderExpenses(){
   const r = await apiGet('/api/expenses');
   EXPENSES = r.expenses.slice().sort((a,b)=> (b.date||'').localeCompare(a.date||''));
   CATEGORIES = r.categories;
-  const rows = EXPENSES.map(x => '<tr><td>'+esc(x.date)+'</td><td><strong>'+esc(x.vendor||'')+'</strong>'+(x.note?'<br><span class="small muted">'+esc(x.note)+'</span>':'')+'</td>' +
+  const rows = EXPENSES.map(x => '<tr><td>'+esc(x.date)+'</td><td><strong>'+esc(x.vendor||'')+'</strong>'+(x.note?'<br><span class="small muted">'+esc(x.note)+'</span>':'')+(x.receipt?'<br><a href="/api/expenses/'+x.id+'/receipt" target="_blank">📎 Receipt</a>':'')+'</td>' +
     '<td>'+esc(x.category)+'</td><td class="right">'+fmt(x.preTaxCents)+'</td><td class="right">'+fmt(x.taxCents)+'</td><td class="right">'+fmt(x.preTaxCents+x.taxCents)+'</td>' +
     '<td class="right"><button class="btn secondary small" onclick="expenseForm(\''+x.id+'\')">Edit</button> <button class="btn danger small" onclick="expenseDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
   $('#viewRoot').innerHTML = head('Expenses', '<button class="btn" onclick="expenseForm()">+ New expense</button>') +
@@ -494,8 +965,30 @@ function expenseForm(id){
     '<div><label>GST/HST paid $ (you can claim this back)</label><input id="eTax" type="number" step="0.01" value="'+(x.taxCents!=null?toDollars(x.taxCents):'')+'"></div></div>' +
     '<label>Linked customer (optional)</label><select id="eCustomer">'+custOpts+'</select>' +
     '<label>Note</label><input id="eNote" value="'+esc(x.note||'')+'">' +
+    (id ? '<label>Receipt (photo or PDF, up to 10 MB)</label>' +
+      (x.receipt ? '<p class="small" style="margin:4px 0"><a href="/api/expenses/'+id+'/receipt" target="_blank">📎 '+esc(x.receipt.name||'Receipt')+'</a> ' +
+        '<button class="btn danger small" type="button" onclick="receiptRemove(\''+id+'\')">Remove</button></p>' : '') +
+      '<div class="row"><div><input id="eReceipt" type="file" accept="image/*,.pdf"></div>' +
+      '<div><button class="btn secondary" type="button" onclick="receiptUpload(\''+id+'\')">Upload receipt</button></div></div>'
+    : '<p class="small muted">Save the expense first, then edit it to attach a receipt.</p>') +
     '<div class="row" style="margin-top:16px"><button class="btn" onclick="expenseSave(\''+(id||'')+'\')">Save expense</button>' +
     '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+async function receiptUpload(id){
+  const f = $('#eReceipt').files[0];
+  if(!f){ alert('Choose a receipt file first.'); return; }
+  const fd = new FormData(); fd.append('file', f);
+  try{
+    const res = await fetch('/api/expenses/'+id+'/receipt', { method:'POST', body: fd });
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error || 'Upload failed');
+    closeModal(); renderExpenses();
+  }catch(err){ alert(err.message); }
+}
+async function receiptRemove(id){
+  if(!confirm('Remove the attached receipt?')) return;
+  await apiSend('/api/expenses/'+id+'/receipt','DELETE',{});
+  closeModal(); renderExpenses();
 }
 async function expenseSave(id){
   const custom = $('#eCatCustom').value.trim();
@@ -569,8 +1062,14 @@ async function loadReports(){
   $('#csvLink').href = '/api/export/transactions.csv' + (preset==='custom' ? ('?from='+from+'&to='+to) : '');
   const pl = await apiGet('/api/reports/pl'+qs);
   const tx = await apiGet('/api/reports/tax'+qs);
+  const snap = await apiGet('/api/reports/snapshot');
+  const aged = await apiGet('/api/reports/aged');
   const catRows = Object.keys(pl.expensesByCategory).sort().map(k =>
     '<tr><td>'+esc(k)+'</td><td class="right">'+fmt(pl.expensesByCategory[k])+'</td></tr>').join('');
+  const agedRow = (name, bk, bold) => '<tr><td>'+(bold?'<strong>':'')+esc(name)+(bold?'</strong>':'')+'</td>' +
+    '<td class="right">'+fmt(bk.current)+'</td><td class="right">'+fmt(bk.d1_30)+'</td><td class="right">'+fmt(bk.d31_60)+'</td>' +
+    '<td class="right">'+fmt(bk.d61_90)+'</td><td class="right">'+fmt(bk.d90plus)+'</td></tr>';
+  const agedRows = aged.rows.map(r => agedRow(r.customerName || 'Customer', r.buckets, false)).join('');
   $('#reportOut').innerHTML =
     '<h2>Profit &amp; loss</h2><p class="small muted">'+esc(pl.from||'All dates')+' to '+esc(pl.to||'today')+' · amounts before sales tax</p>' +
     '<table class="list">' +
@@ -585,11 +1084,22 @@ async function loadReports(){
     '<tr><td>GST/HST collected on sales</td><td class="right">'+fmt(tx.federalCollectedCents)+'</td></tr>' +
     '<tr><td>Less: GST/HST you paid on expenses (credits)</td><td class="right">− '+fmt(tx.itcCents)+'</td></tr>' +
     '<tr><td><strong>'+(tx.netOwingCents>=0?'Net GST/HST to remit':'Net GST/HST refund expected')+'</strong></td><td class="right"><strong>'+fmt(Math.abs(tx.netOwingCents))+'</strong></td></tr>' +
-    '<tr><td class="muted">Provincial tax (PST/RST/QST) collected — filed separately</td><td class="right muted">'+fmt(tx.provincialCollectedCents)+'</td></tr></table>';
+    '<tr><td class="muted">Provincial tax (PST/RST/QST) collected — filed separately</td><td class="right muted">'+fmt(tx.provincialCollectedCents)+'</td></tr></table>' +
+    '<h2 style="margin-top:26px">Snapshot — where the business stands</h2>' +
+    '<p class="small muted">A simple snapshot as of '+esc(snap.asOf)+', in plain words — not a formal balance sheet. ' +
+    '“Money in the bank” below is money that came in (invoice payments and other income) minus money that went out (expenses and bill payments), for all time up to that date.</p>' +
+    '<table class="list">' +
+    '<tr><td>Money in the bank (payments received, minus bills &amp; expenses paid)</td><td class="right">'+fmt(snap.bankCents)+'</td></tr>' +
+    '<tr><td>Customers still owe you (unpaid invoice balances)</td><td class="right">'+fmt(snap.receivablesCents)+'</td></tr>' +
+    '<tr><td>You still owe vendors (unpaid bill balances)</td><td class="right">− '+fmt(snap.payablesCents)+'</td></tr>' +
+    '<tr><td><strong>Net position (bank + owed to you − owed by you)</strong></td><td class="right"><strong>'+fmt(snap.netCents)+'</strong></td></tr></table>' +
+    '<h2 style="margin-top:26px">Aged receivables — who owes you, and how late</h2>' +
+    (aged.rows.length ? '<table class="list"><tr><th>Customer</th><th class="right">Not yet due</th><th class="right">1–30 days late</th><th class="right">31–60</th><th class="right">61–90</th><th class="right">90+</th></tr>' +
+      agedRows + agedRow('Total', aged.totals, true) + '</table>'
+      : '<p class="muted">Nobody owes you anything right now.</p>');
 }
 
 /* ---------------- settings ---------------- */
-let CURRENT_BIZ = null;
 async function renderSettings(){
   const r = await apiGet('/api/business');
   const b = r.business; CURRENT_BIZ = b;
@@ -607,7 +1117,15 @@ async function renderSettings(){
     '<div class="row"><div><label>GST/HST number</label><input id="bTaxNum" value="'+esc(b.taxNumber||'')+'"></div>' +
     '<div><label>Invoice number prefix</label><input id="bPrefix" value="'+esc(b.invoicePrefix||'INV')+'"></div>' +
     '<div><label>Next invoice number</label><input id="bNext" type="number" value="'+esc(b.nextInvoiceNumber||1001)+'"></div></div>' +
+    '<div class="row"><div><label>Estimate number prefix</label><input id="bEstPrefix" value="'+esc(b.estimatePrefix||'EST')+'"></div>' +
+    '<div><label>Next estimate number</label><input id="bEstNext" type="number" value="'+esc(b.nextEstimateNumber||1001)+'"></div>' +
+    '<div><label>Accent colour (invoices, statements, header)</label><input id="bAccent" type="color" value="'+esc(/^#[0-9a-fA-F]{6}$/.test(b.accentColor||'')?b.accentColor:'#14B8A6')+'" style="max-width:120px;padding:4px"></div></div>' +
     '<button class="btn" style="margin-top:16px" onclick="businessSave()">Save business details</button></div>' +
+    '<div class="card"><h2>Business logo</h2><div class="error" id="lErr"></div><div class="notice" id="lOk"></div>' +
+    (b.logoFile ? '<p><img src="/api/business/logo" alt="Your logo" style="max-height:70px;max-width:260px"> </p>' : '<p class="muted">No logo yet. It appears on your invoices, statements and at the top of the app.</p>') +
+    '<div class="row"><div><input id="logoFile" type="file" accept="image/*"></div>' +
+    '<div><button class="btn secondary" onclick="logoUpload()">Upload logo</button> ' +
+    (b.logoFile ? '<button class="btn danger" onclick="logoRemove()">Remove logo</button>' : '') + '</div></div></div>' +
     '<div class="card"><h2>Your account</h2><p class="muted">Signed in as '+esc(ME.email)+'</p><div class="error" id="pErr"></div><div class="notice" id="pOk"></div>' +
     '<div class="row"><div><label>Current password</label><input id="pCurrent" type="password"></div>' +
     '<div><label>New password</label><input id="pNew" type="password"></div></div>' +
@@ -616,12 +1134,31 @@ async function renderSettings(){
 async function businessSave(){
   const body = { name: $('#bName').value, ownerName: $('#bOwner').value, email: $('#bEmail').value, phone: $('#bPhone').value,
     province: $('#bProv').value, address: $('#bAddress').value, taxNumber: $('#bTaxNum').value,
-    invoicePrefix: $('#bPrefix').value, nextInvoiceNumber: parseInt($('#bNext').value,10), defaultTaxOption: 'full' };
+    invoicePrefix: $('#bPrefix').value, nextInvoiceNumber: parseInt($('#bNext').value,10),
+    estimatePrefix: $('#bEstPrefix').value, nextEstimateNumber: parseInt($('#bEstNext').value,10),
+    accentColor: $('#bAccent').value, defaultTaxOption: 'full' };
   try{
     const r = await apiSend('/api/business','PUT',body);
     CURRENT_BIZ = r.business; TAX = await apiGet('/api/taxrates');
+    applyBranding();
     const n = $('#sOk'); n.textContent = 'Saved.'; n.style.display='block'; showErr($('#sErr'),'');
   }catch(err){ showErr($('#sErr'), err.message); }
+}
+async function logoUpload(){
+  const f = $('#logoFile').files[0];
+  if(!f){ showErr($('#lErr'), 'Choose an image file first.'); return; }
+  const fd = new FormData(); fd.append('file', f);
+  try{
+    const res = await fetch('/api/business/logo', { method:'POST', body: fd });
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error || 'Upload failed');
+    CURRENT_BIZ = data.business; applyBranding(); renderSettings();
+  }catch(err){ showErr($('#lErr'), err.message); }
+}
+async function logoRemove(){
+  if(!confirm('Remove your logo?')) return;
+  const r = await apiSend('/api/business/logo','DELETE',{});
+  CURRENT_BIZ = r.business; applyBranding(); renderSettings();
 }
 async function passwordSave(){
   try{
