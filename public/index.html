@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VayloBooks — Simple accounting for Canadian small businesses</title>
+<style>
+  :root{
+    --navy:#0B1D3A; --navy2:#12294d; --teal:#14B8A6; --teal-dark:#0a6b5e;
+    --bg:#F4F6FB; --card:#ffffff; --ink:#14213a; --muted:#5a6a86;
+    --border:#dfe6f0; --red:#c0392b; --amber:#b97d0a; --green:#0a6b5e;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
+  a{color:var(--teal-dark)}
+  button{font:inherit;cursor:pointer}
+  input,select,textarea{font:inherit;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#fff;width:100%}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--teal);outline-offset:0;border-color:var(--teal)}
+  label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:12px 0 5px}
+  .btn{display:inline-block;background:var(--teal);color:#fff;border:none;padding:11px 18px;border-radius:10px;font-weight:700;text-decoration:none;text-align:center}
+  .btn:hover{background:#0f9d8c}
+  .btn.secondary{background:#fff;color:var(--navy);border:1px solid var(--border)}
+  .btn.danger{background:#fff;color:var(--red);border:1px solid #ecc}
+  .btn.small{padding:6px 12px;font-size:14px;border-radius:8px}
+  .btn:disabled{opacity:.55;cursor:default}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-bottom:16px}
+  .muted{color:var(--muted)} .small{font-size:13px} .right{text-align:right}
+  .row{display:flex;gap:12px;flex-wrap:wrap} .row>*{flex:1;min-width:140px}
+  .error{background:#fdecea;color:var(--red);border:1px solid #f5c6c0;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
+  .notice{background:#e6f7f4;color:var(--teal-dark);border:1px solid #bfe8e1;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
+  /* header */
+  header.topbar{background:var(--navy);color:#fff;padding:0 18px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:20}
+  .logo{font-size:22px;font-weight:800;letter-spacing:-.02em;padding:14px 0;color:#fff;text-decoration:none;white-space:nowrap}
+  .logo span{color:var(--teal)}
+  nav.mainnav{display:flex;gap:2px;flex-wrap:wrap;margin-left:auto}
+  nav.mainnav button{background:none;border:none;color:#c9d6ee;padding:10px 12px;border-radius:8px;font-weight:600}
+  nav.mainnav button.active{background:var(--navy2);color:#fff}
+  nav.mainnav button:hover{color:#fff}
+  main{max-width:1080px;margin:0 auto;padding:22px 16px 60px}
+  h1{font-size:28px;margin:6px 0 4px;color:var(--navy)}
+  h2{font-size:20px;margin:0 0 10px;color:var(--navy)}
+  /* landing */
+  .hero{background:linear-gradient(135deg,var(--navy) 0%,var(--navy2) 70%);color:#fff;border-radius:20px;padding:44px 30px;margin:22px 0}
+  .hero h1{color:#fff;font-size:36px;line-height:1.15;margin:0 0 12px}
+  .hero p{color:#c9d6ee;font-size:18px;max-width:640px}
+  .hero .btn{margin-top:10px}
+  .features{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+  .features .card{margin:0}
+  .features h3{margin:0 0 6px;color:var(--navy);font-size:17px}
+  .authwrap{max-width:460px;margin:0 auto}
+  /* dashboard */
+  .statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
+  .stat .k{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  .stat .v{font-size:27px;font-weight:800;color:var(--navy);margin-top:4px}
+  .stat .s{font-size:13px;color:var(--muted)}
+  /* tables */
+  table.list{width:100%;border-collapse:collapse}
+  table.list th,table.list td{padding:10px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+  table.list th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  .chip{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;text-transform:capitalize}
+  .chip.draft{background:#eef1f7;color:var(--muted)} .chip.sent{background:#e3ecfd;color:#2456a6}
+  .chip.paid{background:#e6f7f4;color:var(--green)} .chip.overdue{background:#fdecea;color:var(--red)}
+  .chip.cancelled{background:#eee;color:#888;text-decoration:line-through}
+  .lineitem{display:grid;grid-template-columns:2.2fr .6fr .9fr 1.2fr .9fr auto;gap:8px;margin-bottom:8px;align-items:end}
+  .lineitem label{margin:0 0 3px}
+  @media (max-width:720px){
+    .lineitem{grid-template-columns:1fr 1fr}
+    .hero h1{font-size:29px}
+    nav.mainnav button{padding:8px 8px;font-size:14px}
+    table.list th:nth-child(3),table.list td:nth-child(3){display:none}
+  }
+  .viewhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .viewhead h1{flex:1}
+  .modal{position:fixed;inset:0;background:rgba(11,29,58,.5);display:none;align-items:flex-start;justify-content:center;padding:20px 12px;z-index:50;overflow:auto}
+  .modal.open{display:flex}
+  .modal .box{background:#fff;border-radius:16px;max-width:680px;width:100%;padding:22px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="logo" href="/">Vaylo<span>Books</span></a>
+  <nav class="mainnav hidden" id="appNav">
+    <button data-view="dashboard">Dashboard</button>
+    <button data-view="invoices">Invoices</button>
+    <button data-view="customers">Customers</button>
+    <button data-view="expenses">Expenses</button>
+    <button data-view="incomes">Income</button>
+    <button data-view="reports">Reports</button>
+    <button data-view="settings">Settings</button>
+    <button id="logoutBtn">Log out</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ======= logged-out landing ======= -->
+  <section id="landing">
+    <div class="hero">
+      <h1>Bookkeeping that speaks Canadian.</h1>
+      <p>Invoices, expenses and GST/HST — handled properly for every province, without the accounting degree. Know what you earned, what you owe, and what the CRA expects, at a glance.</p>
+      <button class="btn" onclick="showAuth('signup')">Create your free account</button>
+      <button class="btn secondary" onclick="showAuth('login')">Log in</button>
+    </div>
+    <div class="features">
+      <div class="card"><h3>📧 Invoices in minutes</h3><p class="muted">Professional invoices with the right tax for your province — GST, HST, PST, QST — calculated for you, line by line.</p></div>
+      <div class="card"><h3>🧾 Expenses &amp; credits</h3><p class="muted">Track what you spend and the GST/HST you paid, so every input tax credit you are owed shows up at filing time.</p></div>
+      <div class="card"><h3>📊 Reports that make sense</h3><p class="muted">Profit &amp; loss and a GST/HST report that tells you exactly what to remit — or what refund to expect.</p></div>
+      <div class="card"><h3>🍁 Made for Canada</h3><p class="muted">All thirteen provinces and territories, CAD throughout, and your numbers stay yours.</p></div>
+    </div>
+
+    <div class="authwrap">
+      <div class="card" id="authCard">
+        <h2 id="authTitle">Create your account</h2>
+        <div class="error" id="authError"></div>
+        <div class="notice" id="authNotice"></div>
+        <form id="authForm">
+          <label for="authEmail">Email</label>
+          <input id="authEmail" type="email" autocomplete="email" required>
+          <label for="authPassword">Password</label>
+          <input id="authPassword" type="password" autocomplete="current-password" required>
+          <p class="small muted" id="authHint">Use at least 8 characters.</p>
+          <button class="btn" style="width:100%;margin-top:14px" id="authSubmit" type="submit">Create account</button>
+        </form>
+        <p class="small" style="margin-top:12px">
+          <a href="#" id="authSwitch">Already have an account? Log in</a> ·
+          <a href="#" id="forgotLink">Forgot your password?</a>
+        </p>
+      </div>
+
+      <div class="card hidden" id="resetCard">
+        <h2>Choose a new password</h2>
+        <div class="error" id="resetError"></div>
+        <div class="notice" id="resetNotice"></div>
+        <form id="resetForm">
+          <label for="resetPassword">New password</label>
+          <input id="resetPassword" type="password" autocomplete="new-password" required>
+          <button class="btn" style="width:100%;margin-top:14px" type="submit">Save new password</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======= the app ======= -->
+  <section id="app" class="hidden">
+    <div id="viewRoot"></div>
+  </section>
+</main>
+
+<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
+
+<script>
+'use strict';
+/* ---------------- tiny helpers ---------------- */
+const $ = sel => document.querySelector(sel);
+const $$ = sel => Array.from(document.querySelectorAll(sel));
+const fmt = cents => '$' + (Math.round(Number(cents)||0)/100).toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const toCents = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g,'')); return isNaN(n) ? 0 : Math.round(n*100); };
+const toDollars = cents => (Math.round(Number(cents)||0)/100).toFixed(2);
+const today = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+async function api(path, opts){
+  const res = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error || ('Request failed ('+res.status+')'));
+  return data;
+}
+const apiGet = p => api(p);
+const apiSend = (p, method, body) => api(p, {method, body: JSON.stringify(body||{})});
+function showErr(el, msg){ el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+function openModal(html){ $('#modalBox').innerHTML = html; $('#modal').classList.add('open'); }
+function closeModal(){ $('#modal').classList.remove('open'); }
+$('#modal').addEventListener('click', e => { if(e.target.id==='modal') closeModal(); });
+
+/* ---------------- state ---------------- */
+let ME = null;
+let TAX = { table:{}, options:[] };
+let CUSTOMERS = [];
+let currentView = 'dashboard';
+
+/* ---------------- auth ---------------- */
+let authMode = 'signup';
+function showAuth(mode){
+  authMode = mode;
+  $('#resetCard').classList.add('hidden');
+  $('#authCard').classList.remove('hidden');
+  $('#authTitle').textContent = mode==='signup' ? 'Create your account' : 'Welcome back';
+  $('#authSubmit').textContent = mode==='signup' ? 'Create account' : 'Log in';
+  $('#authSwitch').textContent = mode==='signup' ? 'Already have an account? Log in' : 'New to VayloBooks? Create an account';
+  $('#authHint').textContent = mode==='signup' ? 'Use at least 8 characters.' : '';
+  $('#authCard').scrollIntoView({behavior:'smooth', block:'center'});
+}
+$('#authSwitch').addEventListener('click', e => { e.preventDefault(); showAuth(authMode==='signup' ? 'login' : 'signup'); });
+$('#forgotLink').addEventListener('click', async e => {
+  e.preventDefault();
+  const email = $('#authEmail').value.trim();
+  if(!email){ showErr($('#authError'), 'Enter your email above first, then tap “Forgot your password?” again.'); return; }
+  showErr($('#authError'), '');
+  await apiSend('/api/forgot','POST',{email}).catch(()=>{});
+  const n = $('#authNotice'); n.textContent = 'If an account exists for that email, a password reset link is on its way.'; n.style.display='block';
+});
+$('#authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  showErr($('#authError'), ''); $('#authNotice').style.display='none';
+  const email = $('#authEmail').value.trim();
+  const password = $('#authPassword').value;
+  try{
+    if(authMode==='signup'){
+      const r = await apiSend('/api/signup','POST',{email,password});
+      if(r.devMode){
+        const n = $('#authNotice'); n.textContent = 'Account created. You can log in right away.'; n.style.display='block';
+        showAuth('login');
+      } else {
+        const n = $('#authNotice'); n.textContent = 'Account created — please check your email and tap the verification link, then log in.'; n.style.display='block';
+        showAuth('login');
+      }
+    } else {
+      await apiSend('/api/login','POST',{email,password});
+      await bootApp();
+    }
+  }catch(err){ showErr($('#authError'), err.message); }
+});
+$('#resetForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const token = new URLSearchParams(location.search).get('token') || '';
+  try{
+    await apiSend('/api/reset-password','POST',{token, password: $('#resetPassword').value});
+    const n = $('#resetNotice'); n.textContent = 'Password saved. You can log in now.'; n.style.display='block';
+    showAuth('login');
+  }catch(err){ showErr($('#resetError'), err.message); }
+});
+$('#logoutBtn').addEventListener('click', async () => { await apiSend('/api/logout','POST',{}).catch(()=>{}); location.href='/'; });
+
+/* ---------------- app boot & navigation ---------------- */
+async function bootApp(){
+  ME = await apiGet('/api/me');
+  TAX = await apiGet('/api/taxrates');
+  const c = await apiGet('/api/customers'); CUSTOMERS = c.customers;
+  $('#landing').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  $('#appNav').classList.remove('hidden');
+  go('dashboard');
+}
+function go(view){
+  currentView = view;
+  $$('#appNav button[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view===view));
+  ({dashboard: renderDashboard, invoices: renderInvoices, customers: renderCustomers,
+    expenses: renderExpenses, incomes: renderIncomes, reports: renderReports,
+    settings: renderSettings}[view] || renderDashboard)();
+}
+$$('#appNav button[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+function head(title, btnHtml){
+  return '<div class="viewhead"><h1>'+esc(title)+'</h1>'+(btnHtml||'')+'</div>';
+}
+function statusChip(s){ return '<span class="chip '+esc(s)+'">'+esc(s)+'</span>'; }
+
+/* ---------------- dashboard ---------------- */
+async function renderDashboard(){
+  const d = await apiGet('/api/dashboard');
+  const act = d.recentActivity.map(a =>
+    '<tr><td>'+esc(a.date||'')+'</td><td>'+esc(a.label)+'</td><td>'+(a.status?statusChip(a.status):'')+'</td><td class="right">'+fmt(a.amountCents)+'</td></tr>').join('');
+  $('#viewRoot').innerHTML =
+    head('Dashboard') +
+    '<div class="statgrid">' +
+      '<div class="stat"><div class="k">Money in — this month</div><div class="v">'+fmt(d.month.moneyInCents)+'</div><div class="s">Payments &amp; income received</div></div>' +
+      '<div class="stat"><div class="k">Money out — this month</div><div class="v">'+fmt(d.month.moneyOutCents)+'</div><div class="s">Expenses paid</div></div>' +
+      '<div class="stat"><div class="k">Waiting to be paid</div><div class="v">'+fmt(d.outstandingCents)+'</div><div class="s">Open invoice balances</div></div>' +
+      '<div class="stat"><div class="k">Overdue</div><div class="v">'+fmt(d.overdueCents)+'</div><div class="s">'+d.overdueCount+' invoice'+(d.overdueCount===1?'':'s')+' past due</div></div>' +
+      '<div class="stat"><div class="k">GST/HST owing — this quarter</div><div class="v">'+fmt(d.quarterTaxNetCents)+'</div><div class="s">'+(d.quarterTaxNetCents<0?'You are in a refund position':'Estimate so far this quarter')+'</div></div>' +
+      '<div class="stat"><div class="k">Money in — this quarter</div><div class="v">'+fmt(d.quarter.moneyInCents)+'</div><div class="s">Money out: '+fmt(d.quarter.moneyOutCents)+'</div></div>' +
+    '</div>' +
+    '<div class="card"><h2>Recent activity</h2>' +
+    (act ? '<table class="list"><tr><th>Date</th><th>What</th><th></th><th class="right">Amount</th></tr>'+act+'</table>'
+         : '<p class="muted">Nothing yet — create your first invoice or add an expense to get started.</p>') +
+    '</div>';
+}
+
+/* ---------------- customers ---------------- */
+async function renderCustomers(){
+  const c = await apiGet('/api/customers'); CUSTOMERS = c.customers;
+  const rows = CUSTOMERS.map(x =>
+    '<tr><td><strong>'+esc(x.name)+'</strong>'+(x.contact?'<br><span class="small muted">'+esc(x.contact)+'</span>':'')+'</td>' +
+    '<td>'+esc(x.email||'')+'<br><span class="small muted">'+esc(x.phone||'')+'</span></td>' +
+    '<td>'+esc(x.address||'')+'</td>' +
+    '<td class="right"><button class="btn secondary small" onclick="customerForm(\''+x.id+'\')">Edit</button> ' +
+    '<button class="btn danger small" onclick="customerDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
+  $('#viewRoot').innerHTML = head('Customers', '<button class="btn" onclick="customerForm()">+ New customer</button>') +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Name</th><th>Contact</th><th>Address</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No customers yet.</p>') + '</div>';
+}
+function customerForm(id){
+  const x = CUSTOMERS.find(c => c.id===id) || {};
+  openModal('<h2>'+(id?'Edit customer':'New customer')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Customer name</label><input id="cName" value="'+esc(x.name||'')+'">' +
+    '<label>Contact person</label><input id="cContact" value="'+esc(x.contact||'')+'">' +
+    '<div class="row"><div><label>Email</label><input id="cEmail" value="'+esc(x.email||'')+'"></div>' +
+    '<div><label>Phone</label><input id="cPhone" value="'+esc(x.phone||'')+'"></div></div>' +
+    '<label>Address</label><textarea id="cAddress" rows="2">'+esc(x.address||'')+'</textarea>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="customerSave(\''+(id||'')+'\')">Save customer</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+async function customerSave(id){
+  const body = { name: $('#cName').value, contact: $('#cContact').value, email: $('#cEmail').value, phone: $('#cPhone').value, address: $('#cAddress').value };
+  try{
+    if(id) await apiSend('/api/customers/'+id,'PUT',body); else await apiSend('/api/customers','POST',body);
+    closeModal(); renderCustomers();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function customerDelete(id){
+  if(!confirm('Delete this customer? Invoices already made for them will keep their name.')) return;
+  await apiSend('/api/customers/'+id,'DELETE',{});
+  renderCustomers();
+}
+
+/* ---------------- invoices ---------------- */
+let INVOICES = [];
+async function renderInvoices(){
+  const r = await apiGet('/api/invoices');
+  INVOICES = r.invoices.slice().sort((a,b)=> (b.issueDate||'').localeCompare(a.issueDate||'') || (b.createdAt||'').localeCompare(a.createdAt||''));
+  const rows = INVOICES.map(inv => {
+    const c = inv.computed;
+    return '<tr><td><strong>'+esc(inv.number)+'</strong><br><span class="small muted">'+esc(inv.issueDate)+'</span></td>' +
+      '<td>'+esc(inv.customerName||'')+'</td>' +
+      '<td>'+statusChip(c.status)+(c.paidCents>0 && c.status!=='paid' ? '<br><span class="small muted">'+fmt(c.paidCents)+' paid</span>':'')+'</td>' +
+      '<td class="right">'+fmt(c.totalCents)+'</td>' +
+      '<td class="right">'+(c.balanceCents>0 ? fmt(c.balanceCents) : '—')+'</td>' +
+      '<td class="right"><button class="btn secondary small" onclick="invoiceOpen(\''+inv.id+'\')">Open</button></td></tr>';
+  }).join('');
+  $('#viewRoot').innerHTML = head('Invoices', '<button class="btn" onclick="invoiceForm()">+ New invoice</button>') +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Invoice</th><th>Customer</th><th>Status</th><th class="right">Total</th><th class="right">Balance</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No invoices yet. Create your first one.</p>') + '</div>';
+}
+function taxOptionSelect(selectedId){
+  return TAX.options.map(o => '<option value="'+esc(o.id)+'"'+(o.id===selectedId?' selected':'')+'>'+esc(o.label)+'</option>').join('');
+}
+function lineRow(line){
+  const opt = line && line._optId ? line._optId : 'full';
+  return '<div class="lineitem">' +
+    '<div><label>Description</label><input class="li-desc" value="'+esc(line?line.description:'')+'"></div>' +
+    '<div><label>Qty</label><input class="li-qty" type="number" step="any" value="'+esc(line?line.qty:1)+'"></div>' +
+    '<div><label>Unit price $</label><input class="li-price" type="number" step="0.01" value="'+esc(line?toDollars(line.unitPriceCents):'')+'"></div>' +
+    '<div><label>Tax</label><select class="li-tax">'+taxOptionSelect(opt)+'</select></div>' +
+    '<div><label>Amount</label><input class="li-amt" readonly value="'+(line?fmt(line.computedAmount||0):'$0.00')+'"></div>' +
+    '<div><button class="btn danger small" type="button" onclick="this.closest(\'.lineitem\').remove(); recalc()">✕</button></div>' +
+  '</div>';
+}
+function guessOptId(components){
+  if(!components || !components.length) return 'none';
+  const match = TAX.options.find(o => JSON.stringify(o.components)===JSON.stringify(components));
+  return match ? match.id : 'full';
+}
+function recalc(){
+  let sub=0, taxAmt=0;
+  $$('.lineitem').forEach(row => {
+    const qty = parseFloat(row.querySelector('.li-qty').value)||0;
+    const price = toCents(row.querySelector('.li-price').value);
+    const amt = Math.round(qty*price);
+    const opt = TAX.options.find(o => o.id===row.querySelector('.li-tax').value) || {components:[]};
+    let t = 0; for(const c of opt.components) t += Math.round(amt*c.rate/100000);
+    row.querySelector('.li-amt').value = fmt(amt);
+    sub += amt; taxAmt += t;
+  });
+  const el = $('#invTotals');
+  if(el) el.innerHTML = 'Subtotal '+fmt(sub)+' &nbsp;·&nbsp; Tax '+fmt(taxAmt)+' &nbsp;·&nbsp; <strong>Total '+fmt(sub+taxAmt)+'</strong>';
+}
+function invoiceForm(id){
+  const inv = INVOICES.find(i => i.id===id);
+  const biz = CURRENT_BIZ || {};
+  const custOpts = '<option value="">— Choose a customer —</option>' + CUSTOMERS.map(c =>
+    '<option value="'+c.id+'"'+(inv && inv.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+  const lines = inv ? inv.computed.lines.map(l => lineRow(Object.assign({}, l, {_optId: guessOptId(l.taxComponents), computedAmount: l.amountCents}))).join('') : lineRow(null);
+  openModal('<h2>'+(id?'Edit invoice '+esc(inv.number):'New invoice')+'</h2><div class="error" id="mErr"></div>' +
+    '<label>Customer</label><select id="iCustomer">'+custOpts+'</select>' +
+    '<div class="row"><div><label>Issue date</label><input id="iIssue" type="date" value="'+esc(inv?inv.issueDate:today())+'"></div>' +
+    '<div><label>Due date</label><input id="iDue" type="date" value="'+esc(inv?inv.dueDate:'')+'"></div>' +
+    '<div><label>Status</label><select id="iStatus">' +
+      ['draft','sent','cancelled'].map(s => '<option value="'+s+'"'+(inv && inv.storedStatus===s?' selected':'')+'>'+(s==='sent'?'Sent (issued)':s[0].toUpperCase()+s.slice(1))+'</option>').join('') +
+    '</select></div></div>' +
+    '<label>Items</label><div id="lineItems">'+lines+'</div>' +
+    '<button class="btn secondary small" type="button" onclick="addLine()">+ Add item</button>' +
+    '<p id="invTotals" style="font-size:17px;margin:14px 0 0"></p>' +
+    '<label>Notes</label><textarea id="iNotes" rows="2">'+esc(inv?inv.notes||'':'')+'</textarea>' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="invoiceSave(\''+(id||'')+'\')">Save invoice</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+  $$('.lineitem input, .lineitem select').forEach(el => el.addEventListener('input', recalc));
+  recalc();
+}
+function addLine(){
+  const div = document.createElement('div');
+  div.innerHTML = lineRow(null);
+  const node = div.firstChild;
+  $('#lineItems').appendChild(node);
+  node.querySelectorAll('input, select').forEach(el => el.addEventListener('input', recalc));
+}
+async function invoiceSave(id){
+  const lines = $$('.lineitem').map(row => {
+    const opt = TAX.options.find(o => o.id===row.querySelector('.li-tax').value) || {components:[], label:''};
+    return {
+      description: row.querySelector('.li-desc').value,
+      qty: parseFloat(row.querySelector('.li-qty').value)||0,
+      unitPriceCents: toCents(row.querySelector('.li-price').value),
+      taxComponents: opt.components,
+      taxLabel: opt.label,
+    };
+  }).filter(l => l.description || l.unitPriceCents);
+  const body = {
+    customerId: $('#iCustomer').value,
+    issueDate: $('#iIssue').value,
+    dueDate: $('#iDue').value,
+    storedStatus: $('#iStatus').value,
+    notes: $('#iNotes').value,
+    lines,
+  };
+  try{
+    if(id) await apiSend('/api/invoices/'+id,'PUT',body); else await apiSend('/api/invoices','POST',body);
+    closeModal(); renderInvoices();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function invoiceOpen(id){
+  const r = await apiGet('/api/invoices/'+id);
+  const inv = r.invoice; const c = inv.computed;
+  const lineRows = c.lines.map(l => '<tr><td>'+esc(l.description)+'</td><td class="right">'+esc(l.qty)+'</td><td class="right">'+fmt(l.unitPriceCents)+'</td><td class="right">'+fmt(l.amountCents)+'</td></tr>').join('');
+  const taxRows = c.taxBreakdown.map(t => '<tr><td colspan="3">'+esc(t.name)+' tax</td><td class="right">'+fmt(t.taxCents)+'</td></tr>').join('');
+  const payRows = (inv.payments||[]).map(p => '<tr><td>'+esc(p.date)+'</td><td>'+esc(p.method)+'</td><td class="right">'+fmt(p.amountCents)+'</td><td class="right"><button class="btn danger small" onclick="paymentDelete(\''+inv.id+'\',\''+p.id+'\')">Remove</button></td></tr>').join('');
+  openModal('<h2>Invoice '+esc(inv.number)+' &nbsp;'+statusChip(c.status)+'</h2>' +
+    '<p class="muted" style="margin-top:0">'+esc(inv.customerName||'')+' · Issued '+esc(inv.issueDate)+' · Due '+esc(inv.dueDate||'—')+'</p>' +
+    '<table class="list"><tr><th>Item</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right">Amount</th></tr>'+lineRows+
+    '<tr><td colspan="3">Subtotal</td><td class="right">'+fmt(c.subtotalCents)+'</td></tr>'+taxRows+
+    '<tr><td colspan="3"><strong>Total</strong></td><td class="right"><strong>'+fmt(c.totalCents)+'</strong></td></tr>'+
+    '<tr><td colspan="3">Paid</td><td class="right">'+fmt(c.paidCents)+'</td></tr>'+
+    '<tr><td colspan="3"><strong>Balance due</strong></td><td class="right"><strong>'+fmt(c.balanceCents)+'</strong></td></tr></table>' +
+    (inv.notes ? '<p><strong>Notes:</strong> '+esc(inv.notes)+'</p>' : '') +
+    '<h2 style="margin-top:18px">Payments</h2>' +
+    (payRows ? '<table class="list"><tr><th>Date</th><th>Method</th><th class="right">Amount</th><th></th></tr>'+payRows+'</table>' : '<p class="muted">No payments recorded yet.</p>') +
+    (c.balanceCents>0 && inv.storedStatus!=='cancelled' ?
+      '<div class="row"><div><label>Payment amount $</label><input id="payAmt" type="number" step="0.01" value="'+toDollars(c.balanceCents)+'"></div>' +
+      '<div><label>Date</label><input id="payDate" type="date" value="'+today()+'"></div>' +
+      '<div><label>Method</label><select id="payMethod"><option>E-transfer</option><option>Cash</option><option>Cheque</option><option>Card</option><option>Bank transfer</option><option>Other</option></select></div></div>' +
+      '<button class="btn" style="margin-top:10px" onclick="paymentAdd(\''+inv.id+'\')">Record payment</button>' : '') +
+    '<div class="row" style="margin-top:20px">' +
+      '<button class="btn secondary" onclick="invoiceForm(\''+inv.id+'\')">Edit</button>' +
+      '<a class="btn secondary" target="_blank" href="/invoice/'+inv.id+'/print">Print / PDF</a>' +
+      '<button class="btn secondary" onclick="invoiceDuplicate(\''+inv.id+'\')">Duplicate</button>' +
+      '<button class="btn danger" onclick="invoiceDelete(\''+inv.id+'\')">Delete</button>' +
+      '<button class="btn secondary" onclick="closeModal()">Close</button>' +
+    '</div>');
+}
+async function paymentAdd(invId){
+  try{
+    await apiSend('/api/invoices/'+invId+'/payments','POST',{ amountCents: toCents($('#payAmt').value), date: $('#payDate').value, method: $('#payMethod').value });
+    closeModal(); renderInvoices();
+  }catch(err){ alert(err.message); }
+}
+async function paymentDelete(invId, paymentId){
+  if(!confirm('Remove this payment?')) return;
+  await api('/api/invoices/'+invId+'/payments?paymentId='+encodeURIComponent(paymentId), {method:'DELETE'});
+  closeModal(); renderInvoices();
+}
+async function invoiceDuplicate(id){
+  await apiSend('/api/invoices/'+id+'/duplicate','POST',{});
+  closeModal(); renderInvoices();
+}
+async function invoiceDelete(id){
+  if(!confirm('Delete this invoice? This cannot be undone.')) return;
+  await apiSend('/api/invoices/'+id,'DELETE',{});
+  closeModal(); renderInvoices();
+}
+
+/* ---------------- expenses ---------------- */
+let EXPENSES = [], CATEGORIES = [];
+async function renderExpenses(){
+  const r = await apiGet('/api/expenses');
+  EXPENSES = r.expenses.slice().sort((a,b)=> (b.date||'').localeCompare(a.date||''));
+  CATEGORIES = r.categories;
+  const rows = EXPENSES.map(x => '<tr><td>'+esc(x.date)+'</td><td><strong>'+esc(x.vendor||'')+'</strong>'+(x.note?'<br><span class="small muted">'+esc(x.note)+'</span>':'')+'</td>' +
+    '<td>'+esc(x.category)+'</td><td class="right">'+fmt(x.preTaxCents)+'</td><td class="right">'+fmt(x.taxCents)+'</td><td class="right">'+fmt(x.preTaxCents+x.taxCents)+'</td>' +
+    '<td class="right"><button class="btn secondary small" onclick="expenseForm(\''+x.id+'\')">Edit</button> <button class="btn danger small" onclick="expenseDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
+  $('#viewRoot').innerHTML = head('Expenses', '<button class="btn" onclick="expenseForm()">+ New expense</button>') +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Date</th><th>Vendor</th><th>Category</th><th class="right">Before tax</th><th class="right">GST/HST paid</th><th class="right">Total</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No expenses yet.</p>') + '</div>';
+}
+function expenseForm(id){
+  const x = EXPENSES.find(e => e.id===id) || {};
+  const cats = CATEGORIES.concat(x.category && !CATEGORIES.includes(x.category) ? [x.category] : []);
+  const custOpts = '<option value="">— None —</option>' + CUSTOMERS.map(c => '<option value="'+c.id+'"'+(x.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+  openModal('<h2>'+(id?'Edit expense':'New expense')+'</h2><div class="error" id="mErr"></div>' +
+    '<div class="row"><div><label>Date</label><input id="eDate" type="date" value="'+esc(x.date||today())+'"></div>' +
+    '<div><label>Vendor</label><input id="eVendor" value="'+esc(x.vendor||'')+'"></div></div>' +
+    '<div class="row"><div><label>Category</label><select id="eCat">'+cats.map(c => '<option'+(x.category===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></div>' +
+    '<div><label>Or a custom category</label><input id="eCatCustom" placeholder="Leave blank to use the list"></div></div>' +
+    '<div class="row"><div><label>Amount before tax $</label><input id="ePre" type="number" step="0.01" value="'+(x.preTaxCents!=null?toDollars(x.preTaxCents):'')+'"></div>' +
+    '<div><label>GST/HST paid $ (you can claim this back)</label><input id="eTax" type="number" step="0.01" value="'+(x.taxCents!=null?toDollars(x.taxCents):'')+'"></div></div>' +
+    '<label>Linked customer (optional)</label><select id="eCustomer">'+custOpts+'</select>' +
+    '<label>Note</label><input id="eNote" value="'+esc(x.note||'')+'">' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="expenseSave(\''+(id||'')+'\')">Save expense</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+async function expenseSave(id){
+  const custom = $('#eCatCustom').value.trim();
+  const body = { date: $('#eDate').value, vendor: $('#eVendor').value, category: custom || $('#eCat').value,
+    preTaxCents: toCents($('#ePre').value), taxCents: toCents($('#eTax').value), note: $('#eNote').value, customerId: $('#eCustomer').value };
+  try{
+    if(id) await apiSend('/api/expenses/'+id,'PUT',body); else await apiSend('/api/expenses','POST',body);
+    closeModal(); renderExpenses();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function expenseDelete(id){
+  if(!confirm('Delete this expense?')) return;
+  await apiSend('/api/expenses/'+id,'DELETE',{}); renderExpenses();
+}
+
+/* ---------------- other income ---------------- */
+let INCOMES = [];
+async function renderIncomes(){
+  const r = await apiGet('/api/incomes');
+  INCOMES = r.incomes.slice().sort((a,b)=> (b.date||'').localeCompare(a.date||''));
+  const rows = INCOMES.map(x => '<tr><td>'+esc(x.date)+'</td><td><strong>'+esc(x.source||'')+'</strong>'+(x.note?'<br><span class="small muted">'+esc(x.note)+'</span>':'')+'</td>' +
+    '<td class="right">'+fmt(x.preTaxCents)+'</td><td class="right">'+fmt(x.taxCents)+'</td><td class="right">'+fmt(x.preTaxCents+x.taxCents)+'</td>' +
+    '<td class="right"><button class="btn secondary small" onclick="incomeForm(\''+x.id+'\')">Edit</button> <button class="btn danger small" onclick="incomeDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
+  $('#viewRoot').innerHTML = head('Other income', '<button class="btn" onclick="incomeForm()">+ New income</button>') +
+    '<p class="muted">Income that did not come through an invoice — for example cash sales or platform payouts. It counts in your profit and tax reports.</p>' +
+    '<div class="card">' + (rows ? '<table class="list"><tr><th>Date</th><th>Source</th><th class="right">Before tax</th><th class="right">Tax collected</th><th class="right">Total</th><th></th></tr>'+rows+'</table>'
+                                 : '<p class="muted">No other income recorded yet.</p>') + '</div>';
+}
+function incomeForm(id){
+  const x = INCOMES.find(i => i.id===id) || {};
+  openModal('<h2>'+(id?'Edit income':'New income')+'</h2><div class="error" id="mErr"></div>' +
+    '<div class="row"><div><label>Date</label><input id="nDate" type="date" value="'+esc(x.date||today())+'"></div>' +
+    '<div><label>Source</label><input id="nSource" value="'+esc(x.source||'')+'" placeholder="e.g. Cash sales"></div></div>' +
+    '<div class="row"><div><label>Amount before tax $</label><input id="nPre" type="number" step="0.01" value="'+(x.preTaxCents!=null?toDollars(x.preTaxCents):'')+'"></div>' +
+    '<div><label>GST/HST collected $</label><input id="nTax" type="number" step="0.01" value="'+(x.taxCents!=null?toDollars(x.taxCents):'')+'"></div></div>' +
+    '<label>Note</label><input id="nNote" value="'+esc(x.note||'')+'">' +
+    '<div class="row" style="margin-top:16px"><button class="btn" onclick="incomeSave(\''+(id||'')+'\')">Save income</button>' +
+    '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+async function incomeSave(id){
+  const body = { date: $('#nDate').value, source: $('#nSource').value, preTaxCents: toCents($('#nPre').value), taxCents: toCents($('#nTax').value), note: $('#nNote').value };
+  try{
+    if(id) await apiSend('/api/incomes/'+id,'PUT',body); else await apiSend('/api/incomes','POST',body);
+    closeModal(); renderIncomes();
+  }catch(err){ showErr($('#mErr'), err.message); }
+}
+async function incomeDelete(id){
+  if(!confirm('Delete this income entry?')) return;
+  await apiSend('/api/incomes/'+id,'DELETE',{}); renderIncomes();
+}
+
+/* ---------------- reports ---------------- */
+async function renderReports(){
+  $('#viewRoot').innerHTML = head('Reports') +
+    '<div class="card"><h2>Choose a period</h2>' +
+    '<div class="row">' +
+      '<div><label>Quick period</label><select id="rPreset"><option value="month">This month</option><option value="quarter" selected>This quarter</option><option value="year">This year</option><option value="custom">Custom dates</option></select></div>' +
+      '<div><label>From</label><input id="rFrom" type="date"></div>' +
+      '<div><label>To</label><input id="rTo" type="date"></div>' +
+    '</div>' +
+    '<button class="btn" style="margin-top:14px" onclick="loadReports()">Show reports</button> ' +
+    '<a class="btn secondary" id="csvLink" href="/api/export/transactions.csv">Download transactions (CSV)</a> ' +
+    '<a class="btn secondary" href="/api/export/backup.json">Download full backup</a>' +
+    '<div id="reportOut" style="margin-top:20px"></div></div>';
+  loadReports();
+}
+async function loadReports(){
+  const preset = $('#rPreset').value;
+  const from = $('#rFrom').value, to = $('#rTo').value;
+  const qs = preset==='custom' ? ('?from='+from+'&to='+to) : ('?preset='+preset);
+  $('#csvLink').href = '/api/export/transactions.csv' + (preset==='custom' ? ('?from='+from+'&to='+to) : '');
+  const pl = await apiGet('/api/reports/pl'+qs);
+  const tx = await apiGet('/api/reports/tax'+qs);
+  const catRows = Object.keys(pl.expensesByCategory).sort().map(k =>
+    '<tr><td>'+esc(k)+'</td><td class="right">'+fmt(pl.expensesByCategory[k])+'</td></tr>').join('');
+  $('#reportOut').innerHTML =
+    '<h2>Profit &amp; loss</h2><p class="small muted">'+esc(pl.from||'All dates')+' to '+esc(pl.to||'today')+' · amounts before sales tax</p>' +
+    '<table class="list">' +
+    '<tr><td>Invoice revenue</td><td class="right">'+fmt(pl.invoiceRevenueCents)+'</td></tr>' +
+    '<tr><td>Other income</td><td class="right">'+fmt(pl.otherIncomeCents)+'</td></tr>' +
+    '<tr><td><strong>Total revenue</strong></td><td class="right"><strong>'+fmt(pl.revenueCents)+'</strong></td></tr>' +
+    (catRows || '<tr><td class="muted">No expenses in this period</td><td></td></tr>') +
+    '<tr><td><strong>Total expenses</strong></td><td class="right"><strong>'+fmt(pl.expensesCents)+'</strong></td></tr>' +
+    '<tr><td><strong>Net profit</strong></td><td class="right"><strong>'+fmt(pl.netProfitCents)+'</strong></td></tr></table>' +
+    '<h2 style="margin-top:26px">GST/HST report</h2>' +
+    '<table class="list">' +
+    '<tr><td>GST/HST collected on sales</td><td class="right">'+fmt(tx.federalCollectedCents)+'</td></tr>' +
+    '<tr><td>Less: GST/HST you paid on expenses (credits)</td><td class="right">− '+fmt(tx.itcCents)+'</td></tr>' +
+    '<tr><td><strong>'+(tx.netOwingCents>=0?'Net GST/HST to remit':'Net GST/HST refund expected')+'</strong></td><td class="right"><strong>'+fmt(Math.abs(tx.netOwingCents))+'</strong></td></tr>' +
+    '<tr><td class="muted">Provincial tax (PST/RST/QST) collected — filed separately</td><td class="right muted">'+fmt(tx.provincialCollectedCents)+'</td></tr></table>';
+}
+
+/* ---------------- settings ---------------- */
+let CURRENT_BIZ = null;
+async function renderSettings(){
+  const r = await apiGet('/api/business');
+  const b = r.business; CURRENT_BIZ = b;
+  TAX = await apiGet('/api/taxrates');
+  const provOpts = Object.keys(TAX.table).map(code =>
+    '<option value="'+code+'"'+(b.province===code?' selected':'')+'>'+esc(TAX.table[code].province)+'</option>').join('');
+  $('#viewRoot').innerHTML = head('Settings') +
+    '<div class="card"><h2>Your business</h2><div class="error" id="sErr"></div><div class="notice" id="sOk"></div>' +
+    '<label>Business name</label><input id="bName" value="'+esc(b.name||'')+'">' +
+    '<div class="row"><div><label>Your name</label><input id="bOwner" value="'+esc(b.ownerName||'')+'"></div>' +
+    '<div><label>Business email</label><input id="bEmail" value="'+esc(b.email||'')+'"></div></div>' +
+    '<div class="row"><div><label>Phone</label><input id="bPhone" value="'+esc(b.phone||'')+'"></div>' +
+    '<div><label>Province (sets your tax rates)</label><select id="bProv">'+provOpts+'</select></div></div>' +
+    '<label>Address</label><textarea id="bAddress" rows="2">'+esc(b.address||'')+'</textarea>' +
+    '<div class="row"><div><label>GST/HST number</label><input id="bTaxNum" value="'+esc(b.taxNumber||'')+'"></div>' +
+    '<div><label>Invoice number prefix</label><input id="bPrefix" value="'+esc(b.invoicePrefix||'INV')+'"></div>' +
+    '<div><label>Next invoice number</label><input id="bNext" type="number" value="'+esc(b.nextInvoiceNumber||1001)+'"></div></div>' +
+    '<button class="btn" style="margin-top:16px" onclick="businessSave()">Save business details</button></div>' +
+    '<div class="card"><h2>Your account</h2><p class="muted">Signed in as '+esc(ME.email)+'</p><div class="error" id="pErr"></div><div class="notice" id="pOk"></div>' +
+    '<div class="row"><div><label>Current password</label><input id="pCurrent" type="password"></div>' +
+    '<div><label>New password</label><input id="pNew" type="password"></div></div>' +
+    '<button class="btn secondary" style="margin-top:14px" onclick="passwordSave()">Change password</button></div>';
+}
+async function businessSave(){
+  const body = { name: $('#bName').value, ownerName: $('#bOwner').value, email: $('#bEmail').value, phone: $('#bPhone').value,
+    province: $('#bProv').value, address: $('#bAddress').value, taxNumber: $('#bTaxNum').value,
+    invoicePrefix: $('#bPrefix').value, nextInvoiceNumber: parseInt($('#bNext').value,10), defaultTaxOption: 'full' };
+  try{
+    const r = await apiSend('/api/business','PUT',body);
+    CURRENT_BIZ = r.business; TAX = await apiGet('/api/taxrates');
+    const n = $('#sOk'); n.textContent = 'Saved.'; n.style.display='block'; showErr($('#sErr'),'');
+  }catch(err){ showErr($('#sErr'), err.message); }
+}
+async function passwordSave(){
+  try{
+    await apiSend('/api/change-password','POST',{ currentPassword: $('#pCurrent').value, newPassword: $('#pNew').value });
+    const n = $('#pOk'); n.textContent = 'Password changed.'; n.style.display='block'; showErr($('#pErr'),'');
+    $('#pCurrent').value=''; $('#pNew').value='';
+  }catch(err){ showErr($('#pErr'), err.message); }
+}
+
+/* ---------------- page load ---------------- */
+(async function init(){
+  const params = new URLSearchParams(location.search);
+  if(location.pathname === '/verify' && params.get('token')){
+    try{ await apiGet('/api/verify?token=' + encodeURIComponent(params.get('token')));
+      const n = $('#authNotice'); n.textContent = 'Your email is verified — you can log in now.'; n.style.display='block';
+    }catch(e){ showErr($('#authError'), 'That verification link is invalid or has expired.'); }
+    history.replaceState({}, '', '/');
+    showAuth('login');
+  }
+  if(location.pathname === '/reset' && params.get('token')){
+    $('#authCard').classList.add('hidden');
+    $('#resetCard').classList.remove('hidden');
+    $('#resetCard').scrollIntoView({behavior:'smooth'});
+  }
+  try{ await bootApp(); }catch(e){ /* not logged in — landing stays visible */ }
+})();
+</script>
+</body>
+</html>
