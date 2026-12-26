@@ -11,6 +11,7 @@ const { Store } = require('./lib/store');
 const auth = require('./lib/auth');
 const tax = require('./lib/tax');
 const reports = require('./lib/reports');
+const recurring = require('./lib/recurring');
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -158,6 +159,89 @@ function cents(v) {
   return Math.round(Number(v) || 0);
 }
 
+/* ---------------- file uploads (logo + receipts) ---------------- */
+
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const RECEIPT_EXT = Object.assign({}, IMAGE_EXT, { 'application/pdf': 'pdf' });
+
+function userUploadDir(userId) {
+  const dir = path.join(UPLOAD_DIR, userId);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function uploadPath(userId, filename) {
+  // Filenames are server-generated; still refuse anything with path tricks.
+  if (!filename || /[/\\]|\.\./.test(filename)) return null;
+  return path.join(UPLOAD_DIR, userId, filename);
+}
+
+/* Minimal multipart/form-data reader (single file field). Built-ins only. */
+function readMultipart(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const ct = String(req.headers['content-type'] || '');
+    const m = ct.match(/boundary=(?:"([^"]+)"|([^;]+))/);
+    if (!m) return reject(new Error('Expected a file upload.'));
+    const boundary = Buffer.from('--' + (m[1] || m[2]).trim());
+    let size = 0;
+    const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > maxBytes + 65536) { reject(new Error('That file is too large.')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        const buf = Buffer.concat(chunks);
+        const fields = {};
+        let file = null;
+        let pos = 0;
+        while (true) {
+          const start = buf.indexOf(boundary, pos);
+          if (start === -1) break;
+          let p = start + boundary.length;
+          if (buf[p] === 45 && buf[p + 1] === 45) break; // final "--"
+          if (buf[p] === 13 && buf[p + 1] === 10) p += 2;
+          const headEnd = buf.indexOf('\r\n\r\n', p);
+          if (headEnd === -1) break;
+          const head = buf.slice(p, headEnd).toString('utf8');
+          const bodyStart = headEnd + 4;
+          const next = buf.indexOf(boundary, bodyStart);
+          if (next === -1) break;
+          const body = buf.slice(bodyStart, Math.max(bodyStart, next - 2)); // strip trailing CRLF
+          const nameM = head.match(/name="([^"]+)"/);
+          const fileM = head.match(/filename="([^"]*)"/);
+          const typeM = head.match(/Content-Type:\s*([^\r\n]+)/i);
+          if (nameM && fileM && fileM[1]) {
+            if (!file) file = { filename: fileM[1], contentType: (typeM ? typeM[1].trim() : ''), data: body };
+          } else if (nameM) {
+            fields[nameM[1]] = body.toString('utf8');
+          }
+          pos = next;
+        }
+        resolve({ fields, file });
+      } catch (e) { reject(e); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveUpload(res, userId, filename, mime, downloadName) {
+  const file = uploadPath(userId, filename);
+  if (!file || !fs.existsSync(file)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('File not found'); }
+  res.writeHead(200, {
+    'Content-Type': mime || 'application/octet-stream',
+    'Content-Disposition': `inline; filename="${String(downloadName || filename).replace(/"/g, '')}"`,
+  });
+  return res.end(fs.readFileSync(file));
+}
+
+function deleteUpload(userId, filename) {
+  const file = filename ? uploadPath(userId, filename) : null;
+  if (file && fs.existsSync(file)) { try { fs.unlinkSync(file); } catch (e) { /* already gone */ } }
+}
+
 /* Present an invoice with computed totals/status and customer name filled in. */
 function presentInvoice(data, inv) {
   const customer = data.customers.find(c => c.id === inv.customerId);
@@ -168,27 +252,125 @@ function presentInvoice(data, inv) {
   });
 }
 
+function sanitizeLines(body, withCategory) {
+  const linesIn = Array.isArray(body.lines) ? body.lines : [];
+  return linesIn.slice(0, 100).map(l => {
+    const line = {
+      description: cleanStr(l.description, 300),
+      qty: Number(l.qty) || 0,
+      unitPriceCents: cents(l.unitPriceCents),
+      taxComponents: tax.sanitizeComponents(l.taxComponents),
+      taxLabel: cleanStr(l.taxLabel, 60),
+      productId: cleanStr(l.productId, 100),
+    };
+    if (withCategory) line.category = cleanStr(l.category, 60) || 'Other';
+    return line;
+  });
+}
+
 function sanitizeInvoiceInput(data, body, existing) {
   const customer = data.customers.find(c => c.id === body.customerId);
-  const linesIn = Array.isArray(body.lines) ? body.lines : [];
-  const lines = linesIn.slice(0, 100).map(l => ({
-    description: cleanStr(l.description, 300),
-    qty: Number(l.qty) || 0,
-    unitPriceCents: cents(l.unitPriceCents),
-    taxComponents: tax.sanitizeComponents(l.taxComponents),
-    taxLabel: cleanStr(l.taxLabel, 60),
-  }));
   return {
     customerId: customer ? customer.id : '',
     customerName: customer ? customer.name : cleanStr(body.customerName, 200),
     issueDate: cleanDate(body.issueDate) || tax.todayString(),
     dueDate: cleanDate(body.dueDate),
-    lines,
+    poNumber: cleanStr(body.poNumber, 60),
+    discount: tax.sanitizeDiscount(body.discount),
+    lines: sanitizeLines(body, false),
     notes: cleanStr(body.notes, 2000),
     storedStatus: ['draft', 'sent', 'cancelled'].includes(body.storedStatus)
       ? body.storedStatus
       : (existing ? existing.storedStatus : 'draft'),
   };
+}
+
+function presentEstimate(data, est) {
+  const customer = data.customers.find(c => c.id === est.customerId);
+  return Object.assign({}, est, {
+    customerName: est.customerName || (customer ? customer.name : ''),
+    computed: tax.computeEstimate(est, tax.todayString()),
+  });
+}
+
+function sanitizeEstimateInput(data, body, existing) {
+  const customer = data.customers.find(c => c.id === body.customerId);
+  const allowed = ['draft', 'sent', 'accepted', 'declined'];
+  return {
+    customerId: customer ? customer.id : '',
+    customerName: customer ? customer.name : cleanStr(body.customerName, 200),
+    issueDate: cleanDate(body.issueDate) || tax.todayString(),
+    validUntil: cleanDate(body.validUntil),
+    discount: tax.sanitizeDiscount(body.discount),
+    lines: sanitizeLines(body, false),
+    notes: cleanStr(body.notes, 2000),
+    storedStatus: allowed.includes(body.storedStatus)
+      ? body.storedStatus
+      : (existing && allowed.includes(existing.storedStatus) ? existing.storedStatus : 'draft'),
+  };
+}
+
+function presentBill(data, bill) {
+  const vendor = (data.vendors || []).find(v => v.id === bill.vendorId);
+  return Object.assign({}, bill, {
+    vendorName: bill.vendorName || (vendor ? vendor.name : ''),
+    computed: tax.computeBill(bill, tax.todayString()),
+  });
+}
+
+function sanitizeBillInput(data, body, existing) {
+  const vendor = (data.vendors || []).find(v => v.id === body.vendorId);
+  return {
+    vendorId: vendor ? vendor.id : '',
+    vendorName: vendor ? vendor.name : cleanStr(body.vendorName, 200),
+    number: cleanStr(body.number, 60),
+    issueDate: cleanDate(body.issueDate) || tax.todayString(),
+    dueDate: cleanDate(body.dueDate),
+    lines: sanitizeLines(body, true),
+    notes: cleanStr(body.notes, 2000),
+    storedStatus: ['draft', 'active', 'cancelled'].includes(body.storedStatus)
+      ? body.storedStatus
+      : (existing ? existing.storedStatus : 'active'),
+  };
+}
+
+function presentRecurring(data, tpl) {
+  const customer = data.customers.find(c => c.id === tpl.customerId);
+  const pseudo = { lines: tpl.lines || [], discount: null, payments: [], storedStatus: 'sent', dueDate: '2999-01-01' };
+  return Object.assign({}, tpl, {
+    customerName: tpl.customerName || (customer ? customer.name : ''),
+    nextDate: recurring.nextOccurrence(tpl),
+    computed: tax.computeInvoice(pseudo, tax.todayString()),
+  });
+}
+
+function sanitizeRecurringInput(data, body, existing) {
+  const customer = data.customers.find(c => c.id === body.customerId);
+  const countRaw = parseInt(body.count, 10);
+  const dueRaw = parseInt(body.dueInDays, 10);
+  return {
+    customerId: customer ? customer.id : '',
+    customerName: customer ? customer.name : cleanStr(body.customerName, 200),
+    lines: sanitizeLines(body, false),
+    notes: cleanStr(body.notes, 2000),
+    frequency: recurring.FREQUENCIES.includes(body.frequency) ? body.frequency : 'monthly',
+    startDate: cleanDate(body.startDate) || tax.todayString(),
+    endDate: cleanDate(body.endDate),
+    count: Number.isFinite(countRaw) && countRaw > 0 ? countRaw : 0,
+    dueInDays: Number.isFinite(dueRaw) ? Math.min(365, Math.max(0, dueRaw)) : 30,
+    storedStatus: body.storedStatus === 'paused' ? 'paused' : 'active',
+    lastGeneratedDate: existing ? (existing.lastGeneratedDate || '') : '',
+  };
+}
+
+/* Run the recurring generation pass for one user; returns invoices created. */
+function runRecurring(data) {
+  const created = recurring.generateDue(data, tax.todayString(), () => {
+    const n = `${data.business.invoicePrefix}-${data.business.nextInvoiceNumber}`;
+    data.business.nextInvoiceNumber += 1;
+    return n;
+  });
+  return created;
 }
 
 /* ---------------- auth routes ---------------- */
@@ -306,6 +488,33 @@ async function handleApi(req, res, url, user) {
 
   /* ---- business profile ---- */
   if (resource === 'business') {
+    if (id === 'logo') {
+      if (method === 'GET') {
+        if (!data.business.logoFile) return json(res, 404, { error: 'No logo uploaded.' });
+        return serveUpload(res, user.id, data.business.logoFile, data.business.logoMime, 'logo');
+      }
+      if (method === 'POST') {
+        const up = await readMultipart(req, 2 * 1024 * 1024);
+        if (!up.file) return json(res, 400, { error: 'Please choose an image file.' });
+        const ext = IMAGE_EXT[String(up.file.contentType || '').toLowerCase()];
+        if (!ext) return json(res, 400, { error: 'Logo must be a PNG, JPG, GIF or WebP image.' });
+        if (up.file.data.length > 2 * 1024 * 1024) return json(res, 400, { error: 'Logo must be 2 MB or smaller.' });
+        deleteUpload(user.id, data.business.logoFile);
+        const filename = 'logo.' + ext;
+        fs.writeFileSync(path.join(userUploadDir(user.id), filename), up.file.data);
+        data.business.logoFile = filename;
+        data.business.logoMime = up.file.contentType;
+        await store.save();
+        return json(res, 200, { business: data.business });
+      }
+      if (method === 'DELETE') {
+        deleteUpload(user.id, data.business.logoFile);
+        data.business.logoFile = '';
+        data.business.logoMime = '';
+        await store.save();
+        return json(res, 200, { business: data.business });
+      }
+    }
     if (method === 'GET') return json(res, 200, { business: data.business });
     if (method === 'PUT') {
       const body = await readBody(req);
@@ -321,6 +530,11 @@ async function handleApi(req, res, url, user) {
       b.invoicePrefix = (cleanStr(body.invoicePrefix, 10).toUpperCase() || 'INV');
       const startNum = parseInt(body.nextInvoiceNumber, 10);
       if (Number.isFinite(startNum) && startNum > 0) b.nextInvoiceNumber = startNum;
+      b.estimatePrefix = (cleanStr(body.estimatePrefix, 10).toUpperCase() || 'EST');
+      const estNum = parseInt(body.nextEstimateNumber, 10);
+      if (Number.isFinite(estNum) && estNum > 0) b.nextEstimateNumber = estNum;
+      const accent = cleanStr(body.accentColor, 20);
+      if (/^#[0-9a-fA-F]{6}$/.test(accent)) b.accentColor = accent;
       b.currency = 'CAD';
       await store.save();
       return json(res, 200, { business: b });
@@ -365,6 +579,86 @@ async function handleApi(req, res, url, user) {
     }
     if (method === 'DELETE') {
       data.customers = data.customers.filter(c => c.id !== id);
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+  }
+
+  /* ---- vendors ---- */
+  if (resource === 'vendors') {
+    if (method === 'GET') return json(res, 200, { vendors: data.vendors });
+    if (method === 'POST') {
+      const body = await readBody(req);
+      const v = {
+        id: auth.newId(),
+        name: cleanStr(body.name, 200),
+        contact: cleanStr(body.contact, 200),
+        email: cleanStr(body.email, 200),
+        phone: cleanStr(body.phone, 60),
+        address: cleanStr(body.address, 500),
+        notes: cleanStr(body.notes, 1000),
+        createdAt: new Date().toISOString(),
+      };
+      if (!v.name) return json(res, 400, { error: 'Vendor name is required.' });
+      data.vendors.push(v);
+      await store.save();
+      return json(res, 201, { vendor: v });
+    }
+    const v = data.vendors.find(x => x.id === id);
+    if (!v) return json(res, 404, { error: 'Vendor not found.' });
+    if (method === 'PUT') {
+      const body = await readBody(req);
+      v.name = cleanStr(body.name, 200) || v.name;
+      v.contact = cleanStr(body.contact, 200);
+      v.email = cleanStr(body.email, 200);
+      v.phone = cleanStr(body.phone, 60);
+      v.address = cleanStr(body.address, 500);
+      v.notes = cleanStr(body.notes, 1000);
+      await store.save();
+      return json(res, 200, { vendor: v });
+    }
+    if (method === 'DELETE') {
+      data.vendors = data.vendors.filter(x => x.id !== id);
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+  }
+
+  /* ---- products & services ---- */
+  if (resource === 'products') {
+    if (method === 'GET' && !id) return json(res, 200, { products: data.products });
+    if (method === 'POST' && !id) {
+      const body = await readBody(req);
+      const p = {
+        id: auth.newId(),
+        name: cleanStr(body.name, 200),
+        description: cleanStr(body.description, 500),
+        priceCents: cents(body.priceCents),
+        taxComponents: tax.sanitizeComponents(body.taxComponents),
+        taxLabel: cleanStr(body.taxLabel, 60),
+        type: body.type === 'product' ? 'product' : 'service',
+        createdAt: new Date().toISOString(),
+      };
+      if (!p.name) return json(res, 400, { error: 'Product or service name is required.' });
+      data.products.push(p);
+      await store.save();
+      return json(res, 201, { product: p });
+    }
+    const p = data.products.find(x => x.id === id);
+    if (!p) return json(res, 404, { error: 'Product not found.' });
+    if (method === 'PUT') {
+      const body = await readBody(req);
+      p.name = cleanStr(body.name, 200) || p.name;
+      p.description = cleanStr(body.description, 500);
+      p.priceCents = cents(body.priceCents);
+      p.taxComponents = tax.sanitizeComponents(body.taxComponents);
+      p.taxLabel = cleanStr(body.taxLabel, 60);
+      p.type = body.type === 'product' ? 'product' : 'service';
+      await store.save();
+      return json(res, 200, { product: p });
+    }
+    if (method === 'DELETE') {
+      data.products = data.products.filter(x => x.id !== id);
       await store.save();
       return json(res, 200, { ok: true });
     }
@@ -438,6 +732,158 @@ async function handleApi(req, res, url, user) {
     }
   }
 
+  /* ---- estimates / quotes ---- */
+  if (resource === 'estimates') {
+    if (method === 'GET' && !id) {
+      return json(res, 200, { estimates: data.estimates.map(e => presentEstimate(data, e)) });
+    }
+    if (method === 'POST' && !id) {
+      const body = await readBody(req);
+      const fields = sanitizeEstimateInput(data, body, null);
+      const number = `${data.business.estimatePrefix}-${data.business.nextEstimateNumber}`;
+      data.business.nextEstimateNumber += 1;
+      const est = Object.assign({
+        id: auth.newId(), number, convertedInvoiceId: '', createdAt: new Date().toISOString(),
+      }, fields);
+      data.estimates.push(est);
+      await store.save();
+      return json(res, 201, { estimate: presentEstimate(data, est) });
+    }
+    const est = data.estimates.find(e => e.id === id);
+    if (!est) return json(res, 404, { error: 'Estimate not found.' });
+    if (method === 'GET') return json(res, 200, { estimate: presentEstimate(data, est) });
+    if (method === 'PUT') {
+      if (est.storedStatus === 'converted') return json(res, 400, { error: 'This estimate was already converted to an invoice and can no longer be edited.' });
+      const body = await readBody(req);
+      Object.assign(est, sanitizeEstimateInput(data, body, est));
+      await store.save();
+      return json(res, 200, { estimate: presentEstimate(data, est) });
+    }
+    if (method === 'DELETE') {
+      data.estimates = data.estimates.filter(e => e.id !== id);
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'POST' && sub === 'convert') {
+      if (est.storedStatus === 'converted') return json(res, 400, { error: 'This estimate was already converted to an invoice.' });
+      const c = tax.computeEstimate(est, tax.todayString());
+      const number = `${data.business.invoicePrefix}-${data.business.nextInvoiceNumber}`;
+      data.business.nextInvoiceNumber += 1;
+      const inv = {
+        id: auth.newId(),
+        number,
+        customerId: est.customerId,
+        customerName: est.customerName,
+        issueDate: tax.todayString(),
+        dueDate: '',
+        poNumber: '',
+        discount: est.discount ? JSON.parse(JSON.stringify(est.discount)) : null,
+        lines: c.lines.map(l => ({
+          description: l.description, qty: l.qty, unitPriceCents: l.unitPriceCents,
+          taxComponents: l.taxComponents, taxLabel: l.taxLabel || '', productId: l.productId || '',
+        })),
+        notes: est.notes || '',
+        storedStatus: 'draft',
+        payments: [],
+        estimateId: est.id,
+        createdAt: new Date().toISOString(),
+      };
+      data.invoices.push(inv);
+      est.storedStatus = 'converted';
+      est.convertedInvoiceId = inv.id;
+      await store.save();
+      return json(res, 201, { invoice: presentInvoice(data, inv), estimate: presentEstimate(data, est) });
+    }
+  }
+
+  /* ---- bills (accounts payable) ---- */
+  if (resource === 'bills') {
+    if (method === 'GET' && !id) {
+      return json(res, 200, { bills: data.bills.map(b => presentBill(data, b)) });
+    }
+    if (method === 'POST' && !id) {
+      const body = await readBody(req);
+      const bill = Object.assign({
+        id: auth.newId(), payments: [], createdAt: new Date().toISOString(),
+      }, sanitizeBillInput(data, body, null));
+      data.bills.push(bill);
+      await store.save();
+      return json(res, 201, { bill: presentBill(data, bill) });
+    }
+    const bill = data.bills.find(b => b.id === id);
+    if (!bill) return json(res, 404, { error: 'Bill not found.' });
+    if (method === 'GET') return json(res, 200, { bill: presentBill(data, bill) });
+    if (method === 'PUT') {
+      const body = await readBody(req);
+      Object.assign(bill, sanitizeBillInput(data, body, bill));
+      await store.save();
+      return json(res, 200, { bill: presentBill(data, bill) });
+    }
+    if (method === 'DELETE') {
+      data.bills = data.bills.filter(b => b.id !== id);
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'POST' && sub === 'payments') {
+      const body = await readBody(req);
+      const payment = {
+        id: auth.newId(),
+        amountCents: cents(body.amountCents),
+        date: cleanDate(body.date) || tax.todayString(),
+        method: cleanStr(body.method, 40) || 'Other',
+        createdAt: new Date().toISOString(),
+      };
+      if (payment.amountCents <= 0) return json(res, 400, { error: 'Payment amount must be more than zero.' });
+      bill.payments.push(payment);
+      await store.save();
+      return json(res, 201, { bill: presentBill(data, bill), payment });
+    }
+    if (method === 'DELETE' && sub === 'payments') {
+      const paymentId = url.searchParams.get('paymentId');
+      bill.payments = (bill.payments || []).filter(p => p.id !== paymentId);
+      await store.save();
+      return json(res, 200, { bill: presentBill(data, bill) });
+    }
+  }
+
+  /* ---- recurring invoice templates ---- */
+  if (resource === 'recurring') {
+    if (method === 'GET' && !id) {
+      return json(res, 200, { recurring: data.recurring.map(t => presentRecurring(data, t)) });
+    }
+    if (method === 'POST' && !id) {
+      const body = await readBody(req);
+      const tpl = Object.assign({ id: auth.newId(), createdAt: new Date().toISOString() }, sanitizeRecurringInput(data, body, null));
+      data.recurring.push(tpl);
+      await store.save();
+      return json(res, 201, { recurring: presentRecurring(data, tpl) });
+    }
+    if (method === 'POST' && id === 'generate-all') {
+      const created = runRecurring(data);
+      if (created.length) await store.save();
+      return json(res, 200, { created: created.map(inv => presentInvoice(data, inv)) });
+    }
+    const tpl = data.recurring.find(t => t.id === id);
+    if (!tpl) return json(res, 404, { error: 'Recurring template not found.' });
+    if (method === 'GET') return json(res, 200, { recurring: presentRecurring(data, tpl) });
+    if (method === 'PUT') {
+      const body = await readBody(req);
+      Object.assign(tpl, sanitizeRecurringInput(data, body, tpl));
+      await store.save();
+      return json(res, 200, { recurring: presentRecurring(data, tpl) });
+    }
+    if (method === 'DELETE') {
+      data.recurring = data.recurring.filter(t => t.id !== id);
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'POST' && sub === 'generate') {
+      const created = runRecurring(data);
+      if (created.length) await store.save();
+      return json(res, 200, { created: created.map(inv => presentInvoice(data, inv)) });
+    }
+  }
+
   /* ---- expenses ---- */
   if (resource === 'expenses') {
     if (method === 'GET' && !id) return json(res, 200, { expenses: data.expenses, categories: reports.EXPENSE_CATEGORIES });
@@ -460,6 +906,31 @@ async function handleApi(req, res, url, user) {
     }
     const exp = data.expenses.find(e => e.id === id);
     if (!exp) return json(res, 404, { error: 'Expense not found.' });
+    if (sub === 'receipt') {
+      if (method === 'GET') {
+        if (!exp.receipt || !exp.receipt.file) return json(res, 404, { error: 'No receipt attached.' });
+        return serveUpload(res, user.id, exp.receipt.file, exp.receipt.mime, exp.receipt.name || 'receipt');
+      }
+      if (method === 'POST') {
+        const up = await readMultipart(req, 10 * 1024 * 1024);
+        if (!up.file) return json(res, 400, { error: 'Please choose a receipt file.' });
+        const ext = RECEIPT_EXT[String(up.file.contentType || '').toLowerCase()];
+        if (!ext) return json(res, 400, { error: 'Receipt must be an image (PNG, JPG, GIF, WebP) or a PDF.' });
+        if (up.file.data.length > 10 * 1024 * 1024) return json(res, 400, { error: 'Receipt must be 10 MB or smaller.' });
+        if (exp.receipt && exp.receipt.file) deleteUpload(user.id, exp.receipt.file);
+        const filename = `receipt-${exp.id}.${ext}`;
+        fs.writeFileSync(path.join(userUploadDir(user.id), filename), up.file.data);
+        exp.receipt = { file: filename, name: cleanStr(up.file.filename, 200), mime: up.file.contentType, size: up.file.data.length };
+        await store.save();
+        return json(res, 200, { expense: exp });
+      }
+      if (method === 'DELETE') {
+        if (exp.receipt && exp.receipt.file) deleteUpload(user.id, exp.receipt.file);
+        exp.receipt = null;
+        await store.save();
+        return json(res, 200, { expense: exp });
+      }
+    }
     if (method === 'PUT') {
       const body = await readBody(req);
       exp.date = cleanDate(body.date) || exp.date;
@@ -473,6 +944,7 @@ async function handleApi(req, res, url, user) {
       return json(res, 200, { expense: exp });
     }
     if (method === 'DELETE') {
+      if (exp.receipt && exp.receipt.file) deleteUpload(user.id, exp.receipt.file);
       data.expenses = data.expenses.filter(e => e.id !== id);
       await store.save();
       return json(res, 200, { ok: true });
@@ -518,6 +990,9 @@ async function handleApi(req, res, url, user) {
 
   /* ---- dashboard & reports ---- */
   if (resource === 'dashboard' && method === 'GET') {
+    // Recurring generation pass: due draft invoices appear with the dashboard.
+    const created = runRecurring(data);
+    if (created.length) await store.save();
     return json(res, 200, reports.computeDashboard(data));
   }
   if (resource === 'reports' && method === 'GET') {
@@ -530,6 +1005,13 @@ async function handleApi(req, res, url, user) {
     else if (preset === 'year') range = reports.yearRange(today);
     if (kind === 'pl') return json(res, 200, reports.computePL(data, range.from, range.to));
     if (kind === 'tax') return json(res, 200, reports.computeTaxReport(data, range.from, range.to));
+    if (kind === 'snapshot') return json(res, 200, reports.computeSnapshot(data, url.searchParams.get('asOf') || today));
+    if (kind === 'aged') return json(res, 200, reports.computeAgedReceivables(data));
+    if (kind === 'statement') {
+      const customerId = url.searchParams.get('customerId') || '';
+      const mode = url.searchParams.get('mode') === 'activity' ? 'activity' : 'outstanding';
+      return json(res, 200, reports.computeStatement(data, customerId, mode, range.from, range.to));
+    }
     return json(res, 404, { error: 'Report not found.' });
   }
   if (resource === 'export' && method === 'GET') {
@@ -542,7 +1024,7 @@ async function handleApi(req, res, url, user) {
       return res.end(csv);
     }
     if (kind === 'backup.json') {
-      const payload = JSON.stringify({ exportedAt: new Date().toISOString(), business: data.business, customers: data.customers, invoices: data.invoices, expenses: data.expenses, incomes: data.incomes }, null, 2);
+      const payload = JSON.stringify({ exportedAt: new Date().toISOString(), business: data.business, customers: data.customers, invoices: data.invoices, expenses: data.expenses, incomes: data.incomes, vendors: data.vendors, estimates: data.estimates, bills: data.bills, products: data.products, recurring: data.recurring }, null, 2);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="vaylobooks-backup.json"' });
       return res.end(payload);
     }
@@ -556,6 +1038,7 @@ async function handleApi(req, res, url, user) {
 
 function renderPrintPage(data, inv) {
   const b = data.business;
+  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#14B8A6';
   const c = tax.computeInvoice(inv, tax.todayString());
   const presented = presentInvoice(data, inv);
   const customer = data.customers.find(x => x.id === inv.customerId) || {};
@@ -574,16 +1057,18 @@ function renderPrintPage(data, inv) {
 <style>
   body{font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#14213a;margin:40px;font-size:14px}
   h1{font-size:26px;margin:0;color:#0B1D3A} h2{font-size:15px;color:#0B1D3A;margin:22px 0 6px}
-  .muted{color:#5a6a86} .r{text-align:right} table{width:100%;border-collapse:collapse;margin-top:8px}
+  .accent{color:${accent}} .muted{color:#5a6a86} .r{text-align:right} table{width:100%;border-collapse:collapse;margin-top:8px}
   th,td{padding:7px 6px;border-bottom:1px solid #dfe6f0;text-align:left;vertical-align:top}
-  th{border-bottom:2px solid #0B1D3A;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
-  .top{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+  th{border-bottom:2px solid ${accent};font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .top{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-top:6px solid ${accent};padding-top:16px}
   .status{display:inline-block;padding:3px 10px;border-radius:999px;background:#e6f7f4;color:#0a6b5e;font-weight:600;font-size:12px;text-transform:capitalize}
   .totals td{border-bottom:none} .grand{font-size:16px;font-weight:700}
+  .logoimg{max-height:64px;max-width:240px;display:block;margin-bottom:8px}
   @media print{ body{margin:16px} .noprint{display:none} }
 </style></head><body>
 <div class="top">
   <div>
+    ${b.logoFile ? '<img class="logoimg" src="/api/business/logo" alt="">' : ''}
     <h1>${esc(b.name || 'Your Business')}</h1>
     <div class="muted">${esc(b.address || '').replace(/\n/g, '<br>')}</div>
     <div class="muted">${esc(b.email || '')}${b.phone ? ' · ' + esc(b.phone) : ''}</div>
@@ -592,7 +1077,7 @@ function renderPrintPage(data, inv) {
   <div style="text-align:right">
     <h1>Invoice ${esc(inv.number)}</h1>
     <div><span class="status">${esc(presented.computed.status)}</span></div>
-    <div class="muted" style="margin-top:6px">Issued: ${esc(inv.issueDate)}<br>Due: ${esc(inv.dueDate || '—')}</div>
+    <div class="muted" style="margin-top:6px">Issued: ${esc(inv.issueDate)}<br>Due: ${esc(inv.dueDate || '—')}${inv.poNumber ? `<br>P.O. #: ${esc(inv.poNumber)}` : ''}</div>
   </div>
 </div>
 <h2>Bill to</h2>
@@ -604,6 +1089,8 @@ ${customer.email ? `<br><span class="muted">${esc(customer.email)}</span>` : ''}
   <tbody>${linesHtml}</tbody>
   <tbody class="totals">
     <tr><td></td><td colspan="3">Subtotal</td><td class="r">${money(c.subtotalCents)}</td></tr>
+    ${c.discountCents > 0 ? `<tr><td></td><td colspan="3">Discount</td><td class="r">− ${money(c.discountCents)}</td></tr>
+    <tr><td></td><td colspan="3">Subtotal after discount</td><td class="r">${money(c.discountedSubtotalCents)}</td></tr>` : ''}
     ${taxHtml}
     <tr class="grand"><td></td><td colspan="3">Total (CAD)</td><td class="r">${money(c.totalCents)}</td></tr>
     <tr><td></td><td colspan="3">Payments received</td><td class="r">${money(c.paidCents)}</td></tr>
@@ -612,6 +1099,63 @@ ${customer.email ? `<br><span class="muted">${esc(customer.email)}</span>` : ''}
 </table>
 ${inv.notes ? `<h2>Notes</h2><div>${esc(inv.notes).replace(/\n/g, '<br>')}</div>` : ''}
 ${(inv.payments || []).length ? `<h2>Payments</h2><table><thead><tr><th>Date</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>${payHtml}</tbody></table>` : ''}
+<p class="noprint" style="margin-top:28px"><button onclick="window.print()">Print / Save as PDF</button></p>
+</body></html>`;
+}
+
+/* ---------------- customer statement page ---------------- */
+
+function renderStatementPage(data, customerId, mode, from, to) {
+  const b = data.business;
+  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#14B8A6';
+  const st = reports.computeStatement(data, customerId, mode, from, to, tax.todayString());
+  const customer = st.customer || {};
+  let bodyHtml = '';
+  if (st.mode === 'activity') {
+    const rows = st.rows.map(r =>
+      `<tr><td>${esc(r.date)}</td><td>${esc(r.label)}</td><td class="r">${r.amountCents >= 0 ? money(r.amountCents) : ''}</td><td class="r">${r.amountCents < 0 ? money(-r.amountCents) : ''}</td><td class="r">${money(r.balanceCents)}</td></tr>`).join('');
+    bodyHtml = `<p class="muted">Account activity ${st.from ? `from ${esc(st.from)}` : ''} ${st.to ? `to ${esc(st.to)}` : ''} — invoices add to the balance, payments reduce it.</p>
+<table><thead><tr><th>Date</th><th>What</th><th class="r">Charged</th><th class="r">Paid</th><th class="r">Balance</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="5" class="muted">No activity in this period.</td></tr>'}</tbody>
+<tbody class="totals"><tr class="grand"><td></td><td colspan="3">Balance for this period</td><td class="r">${money(st.balanceCents)}</td></tr></tbody></table>`;
+  } else {
+    const rows = st.rows.map(r =>
+      `<tr><td>${esc(r.number)}</td><td>${esc(r.date)}</td><td>${esc(r.dueDate || '—')}</td><td>${esc(r.status)}</td><td class="r">${money(r.totalCents)}</td><td class="r">${money(r.paidCents)}</td><td class="r">${money(r.balanceCents)}</td></tr>`).join('');
+    bodyHtml = `<p class="muted">Invoices still outstanding for this customer.</p>
+<table><thead><tr><th>Invoice</th><th>Issued</th><th>Due</th><th>Status</th><th class="r">Total</th><th class="r">Paid</th><th class="r">Balance owing</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="7" class="muted">Nothing outstanding — this customer is all paid up.</td></tr>'}</tbody>
+<tbody class="totals"><tr class="grand"><td></td><td colspan="5">Total balance owing</td><td class="r">${money(st.balanceCents)}</td></tr></tbody></table>`;
+  }
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Statement — ${esc(customer.name || 'Customer')} — ${esc(b.name || 'VayloBooks')}</title>
+<style>
+  body{font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#14213a;margin:40px;font-size:14px}
+  h1{font-size:24px;margin:0;color:#0B1D3A} h2{font-size:15px;color:#0B1D3A;margin:22px 0 6px}
+  .muted{color:#5a6a86} .r{text-align:right} table{width:100%;border-collapse:collapse;margin-top:8px}
+  th,td{padding:7px 6px;border-bottom:1px solid #dfe6f0;text-align:left;vertical-align:top}
+  th{border-bottom:2px solid ${accent};font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .top{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-top:6px solid ${accent};padding-top:16px}
+  .totals td{border-bottom:none} .grand{font-size:16px;font-weight:700}
+  .logoimg{max-height:64px;max-width:240px;display:block;margin-bottom:8px}
+  @media print{ body{margin:16px} .noprint{display:none} }
+</style></head><body>
+<div class="top">
+  <div>
+    ${b.logoFile ? '<img class="logoimg" src="/api/business/logo" alt="">' : ''}
+    <h1>${esc(b.name || 'Your Business')}</h1>
+    <div class="muted">${esc(b.address || '').replace(/\n/g, '<br>')}</div>
+    <div class="muted">${esc(b.email || '')}${b.phone ? ' · ' + esc(b.phone) : ''}</div>
+  </div>
+  <div style="text-align:right">
+    <h1>Statement</h1>
+    <div class="muted" style="margin-top:6px">${st.mode === 'activity' ? 'Account activity' : 'Outstanding invoices'}<br>${esc(tax.todayString())}</div>
+  </div>
+</div>
+<h2>Customer</h2>
+<div><strong>${esc(customer.name || '')}</strong>
+${customer.address ? `<br><span class="muted">${esc(customer.address).replace(/\n/g, '<br>')}</span>` : ''}
+${customer.email ? `<br><span class="muted">${esc(customer.email)}</span>` : ''}</div>
+${bodyHtml}
 <p class="noprint" style="margin-top:28px"><button onclick="window.print()">Print / Save as PDF</button></p>
 </body></html>`;
 }
@@ -674,6 +1218,18 @@ const server = http.createServer(async (req, res) => {
       return res.end(renderPrintPage(data, inv));
     }
 
+    const stmtMatch = url.pathname.match(/^\/statement\/([0-9a-fA-F-]{36})$/);
+    if (stmtMatch && req.method === 'GET') {
+      const user = sessionUser(req);
+      if (!user) { res.writeHead(302, { Location: '/' }); return res.end(); }
+      const data = store.userData(user.id);
+      const cust = data.customers.find(c => c.id === stmtMatch[1]);
+      if (!cust) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Customer not found'); }
+      const mode = url.searchParams.get('mode') === 'activity' ? 'activity' : 'outstanding';
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(renderStatementPage(data, cust.id, mode, url.searchParams.get('from') || '', url.searchParams.get('to') || ''));
+    }
+
     return serveStatic(req, res, url);
   } catch (err) {
     console.error('[vaylobooks] request error:', err);
@@ -681,6 +1237,20 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+
+/* Recurring generation pass on server start (and again on each dashboard load). */
+try {
+  let generated = 0;
+  for (const uid of Object.keys(db.data)) {
+    generated += runRecurring(store.userData(uid)).length;
+  }
+  if (generated) {
+    store.save();
+    console.log(`[vaylobooks] Recurring pass generated ${generated} draft invoice(s).`);
+  }
+} catch (e) {
+  console.error('[vaylobooks] Recurring pass failed:', e.message);
+}
 
 server.listen(PORT, () => {
   console.log(`[vaylobooks] VayloBooks is running on port ${PORT} (data dir: ${DATA_DIR})`);
