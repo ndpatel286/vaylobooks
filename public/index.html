@@ -117,6 +117,11 @@
   .modal.open{display:flex}
   .modal .box{background:#fff;border-radius:16px;max-width:680px;width:100%;padding:22px}
   .hidden{display:none!important}
+  /* password visibility toggle (eye) */
+  .pwwrap{position:relative;display:block}
+  .pwwrap input{padding-right:46px}
+  .pweye{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;padding:6px;color:var(--muted);display:flex;align-items:center;border-radius:8px}
+  .pweye:hover{color:var(--navy)}
   /* v4: dashboard charts, CSV import preview, custom tax rate */
   .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:2px 0 8px}
   .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:baseline}
@@ -1691,6 +1696,37 @@ async function passwordSave(){
     const m = location.hash.match(/^#\/(\w+)$/);
     if(m && TRUST_ROUTES[m[1]]) showTrust(m[1]);
   }
+})();
+
+/* Password visibility toggle: adds an eye button to every password field,
+   including ones rendered later (reset form, settings). */
+(function(){
+  var EYE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYEOFF = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+  function enhancePw(){
+    document.querySelectorAll('input[type="password"]:not([data-eye])').forEach(function(inp){
+      inp.setAttribute('data-eye','1');
+      var w = document.createElement('span');
+      w.className = 'pwwrap';
+      inp.parentNode.insertBefore(w, inp);
+      w.appendChild(inp);
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pweye';
+      b.setAttribute('aria-label','Show password');
+      b.innerHTML = EYE;
+      b.addEventListener('click', function(){
+        var show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        b.innerHTML = show ? EYEOFF : EYE;
+        b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        inp.focus();
+      });
+      w.appendChild(b);
+    });
+  }
+  new MutationObserver(enhancePw).observe(document.documentElement, {childList:true, subtree:true});
+  enhancePw();
 })();
 </script>
 </body>
