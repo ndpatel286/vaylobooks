@@ -13,6 +13,7 @@ const demo = require('./lib/demo');
 const tax = require('./lib/tax');
 const reports = require('./lib/reports');
 const recurring = require('./lib/recurring');
+const csvimport = require('./lib/csvimport');
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -579,7 +580,13 @@ async function handleApi(req, res, url, user) {
 
   /* ---- tax rates ---- */
   if (resource === 'taxrates' && method === 'GET') {
-    return json(res, 200, { table: tax.TAX_TABLE, options: tax.rateOptions(data.business.province) });
+    // v4: `groups` carries every province/territory's rate options so the
+    // line-item tax picker can offer all of them, not just the business's
+    // own province. `options` (own province) is kept for compatibility.
+    const groups = Object.keys(tax.TAX_TABLE).map(code => ({
+      code, province: tax.TAX_TABLE[code].province, options: tax.rateOptions(code),
+    }));
+    return json(res, 200, { table: tax.TAX_TABLE, options: tax.rateOptions(data.business.province), groups });
   }
 
   /* ---- customers ---- */
@@ -765,6 +772,37 @@ async function handleApi(req, res, url, user) {
       inv.payments = (inv.payments || []).filter(p => p.id !== paymentId);
       await store.save();
       return json(res, 200, { invoice: presentInvoice(data, inv) });
+    }
+    if (method === 'POST' && sub === 'email') {
+      // Email the invoice to the customer (v4): they get a read-only
+      // /invoice-view/<token> link — no login, no other data exposed.
+      // Emailing a draft marks it Sent, like handing it over would.
+      const customer = data.customers.find(c => c.id === inv.customerId) || {};
+      const to = String(customer.email || '').trim();
+      if (!to) return json(res, 400, { error: 'This customer has no email address on file. Add one under Customers first.' });
+      if (inv.storedStatus === 'cancelled') return json(res, 400, { error: 'A cancelled invoice cannot be emailed.' });
+      const token = auth.randomToken(32);
+      if (!Array.isArray(db.invoiceViewTokens)) db.invoiceViewTokens = [];
+      // One live link per invoice: re-emailing replaces the old link.
+      db.invoiceViewTokens = db.invoiceViewTokens.filter(t => !(t.userId === user.id && t.invoiceId === inv.id));
+      db.invoiceViewTokens.push({
+        tokenHash: auth.hashToken(token), userId: user.id, invoiceId: inv.id,
+        expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+      });
+      if (inv.storedStatus === 'draft') inv.storedStatus = 'sent';
+      await store.save();
+      const link = `${APP_URL}/invoice-view/${token}`;
+      if (!EMAIL_ENABLED) console.log(`[vaylobooks] DEV MODE invoice link for ${to}: ${link}`);
+      const c = tax.computeInvoice(inv, tax.todayString());
+      const duePart = c.balanceCents > 0
+        ? `, with a balance of <strong>${money(c.balanceCents)}</strong>${inv.dueDate ? ` due ${esc(inv.dueDate)}` : ''}`
+        : '';
+      const sent = await sendEmail(to, `Invoice ${inv.number} from ${data.business.name || 'VayloBooks'}`,
+        `<p>Hello ${esc(customer.name || 'there')},</p>` +
+        `<p>Here is invoice <strong>${esc(inv.number)}</strong> for <strong>${money(c.totalCents)}</strong>${duePart}.</p>` +
+        `<p><a href="${link}">View your invoice</a> — this secure link works for 30 days and does not need a password.</p>` +
+        `<p>Thank you${data.business.name ? `,<br>${esc(data.business.name)}` : ''}.</p>`);
+      return json(res, 200, { ok: true, emailed: sent, devMode: !EMAIL_ENABLED, invoice: presentInvoice(data, inv) });
     }
   }
 
@@ -1024,6 +1062,59 @@ async function handleApi(req, res, url, user) {
     }
   }
 
+  /* ---- CSV statement import (v4) ---- */
+  if (resource === 'import' && method === 'POST') {
+    const body = await readBody(req);
+    if (id === 'preview') {
+      // Parse only — nothing is saved. Each row comes back with a
+      // suggested type and a duplicate warning for the user to review.
+      const parsed = csvimport.parseStatement(String(body.csv || ''));
+      const rows = parsed.rows.map(r => Object.assign({}, r, {
+        duplicate: r.ok ? csvimport.findDuplicate(r, data) : null,
+      }));
+      return json(res, 200, { headerFound: parsed.headerFound, rows });
+    }
+    if (id === 'confirm') {
+      // Create exactly the rows the user confirmed, through the same
+      // record shapes the expense/income endpoints create.
+      const rowsIn = Array.isArray(body.rows) ? body.rows.slice(0, 1000) : [];
+      let nExpenses = 0;
+      let nIncomes = 0;
+      let nSkipped = 0;
+      for (const r of rowsIn) {
+        const type = r && r.type;
+        const date = cleanDate(r && r.date);
+        const amountCents = cents(r && r.amountCents);
+        if ((type !== 'expense' && type !== 'income') || !date || !(amountCents > 0)) { nSkipped++; continue; }
+        const label = cleanStr(r.description, 200);
+        // The statement amount is the TOTAL (what the bank shows, tax
+        // included) — the same basis findDuplicate() checks. The tax the
+        // user typed is the GST/HST inside that total, so the stored
+        // before-tax amount is total − tax.
+        const taxCents = Math.min(Math.max(0, cents(r.taxCents)), amountCents);
+        const note = cleanStr(r.note, 1000);
+        if (type === 'expense') {
+          data.expenses.push({
+            id: auth.newId(), date, vendor: label,
+            category: cleanStr(r.category, 60) || 'Other',
+            preTaxCents: amountCents - taxCents, taxCents, note, customerId: '',
+            createdAt: new Date().toISOString(),
+          });
+          nExpenses++;
+        } else {
+          data.incomes.push({
+            id: auth.newId(), date, source: label,
+            preTaxCents: amountCents - taxCents, taxCents, note,
+            createdAt: new Date().toISOString(),
+          });
+          nIncomes++;
+        }
+      }
+      if (nExpenses || nIncomes) await store.save();
+      return json(res, 200, { ok: true, expenses: nExpenses, incomes: nIncomes, skipped: nSkipped });
+    }
+  }
+
   /* ---- dashboard & reports ---- */
   if (resource === 'dashboard' && method === 'GET') {
     // Recurring generation pass: due draft invoices appear with the dashboard.
@@ -1072,8 +1163,11 @@ async function handleApi(req, res, url, user) {
 
 /* ---------------- invoice print page ---------------- */
 
-function renderPrintPage(data, inv) {
+function renderPrintPage(data, inv, opts) {
   const b = data.business;
+  // The emailed public view (v4) cannot use the login-protected
+  // /api/business/logo route, so it passes a token-scoped logo URL.
+  const logoUrl = (opts && opts.logoUrl) || '/api/business/logo';
   const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#F97316';
   const c = tax.computeInvoice(inv, tax.todayString());
   const presented = presentInvoice(data, inv);
@@ -1104,7 +1198,7 @@ function renderPrintPage(data, inv) {
 </style></head><body>
 <div class="top">
   <div>
-    ${b.logoFile ? '<img class="logoimg" src="/api/business/logo" alt="">' : ''}
+    ${b.logoFile ? `<img class="logoimg" src="${logoUrl}" alt="">` : ''}
     <h1>${esc(b.name || 'Your Business')}</h1>
     <div class="muted">${esc(b.address || '').replace(/\n/g, '<br>')}</div>
     <div class="muted">${esc(b.email || '')}${b.phone ? ' · ' + esc(b.phone) : ''}</div>
@@ -1254,6 +1348,32 @@ const server = http.createServer(async (req, res) => {
       if (!inv) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Invoice not found'); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(renderPrintPage(data, inv));
+    }
+
+    /*
+     * Public invoice view (v4): the link emailed to a customer. The token
+     * is stored hashed; a valid, unexpired token shows exactly one
+     * invoice (read-only, same branded page as print) plus its logo.
+     * Anything else — wrong token, expired, invoice gone — is a 404.
+     */
+    const viewMatch = url.pathname.match(/^\/invoice-view\/([A-Za-z0-9_-]+)(\/logo)?$/);
+    if (viewMatch && req.method === 'GET') {
+      const hash = auth.hashToken(viewMatch[1]);
+      if (!Array.isArray(db.invoiceViewTokens)) db.invoiceViewTokens = [];
+      const tok = db.invoiceViewTokens.find(t => t.tokenHash === hash);
+      if (!tok || tok.expiresAt < Date.now()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        return res.end('This invoice link is invalid or has expired.');
+      }
+      const vdata = store.userData(tok.userId);
+      const vinv = vdata.invoices.find(i => i.id === tok.invoiceId);
+      if (!vinv) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Invoice not found'); }
+      if (viewMatch[2]) {
+        if (!vdata.business.logoFile) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No logo'); }
+        return serveUpload(res, tok.userId, vdata.business.logoFile, vdata.business.logoMime, 'logo');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(renderPrintPage(vdata, vinv, { logoUrl: `/invoice-view/${viewMatch[1]}/logo`, publicView: true }));
     }
 
     const stmtMatch = url.pathname.match(/^\/statement\/([0-9a-fA-F-]{36})$/);
