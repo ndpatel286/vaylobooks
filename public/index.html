@@ -6,20 +6,20 @@
 <title>VayloBooks — Simple accounting for Canadian small businesses</title>
 <style>
   :root{
-    --navy:#0B1D3A; --navy2:#12294d; --teal:#14B8A6; --teal-dark:#0a6b5e;
+    --navy:#0A1B3D; --navy2:#132C5A; --accent:#EA580C; --accent-vivid:#F97316; --accent-dark:#C2410C;
     --bg:#F4F6FB; --card:#ffffff; --ink:#14213a; --muted:#5a6a86;
-    --border:#dfe6f0; --red:#c0392b; --amber:#b97d0a; --green:#0a6b5e;
+    --border:#dfe6f0; --red:#c0392b; --amber:#b97d0a; --green:#1E7D46;
     --radius:14px;
   }
   *{box-sizing:border-box}
   body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
-  a{color:var(--teal-dark)}
+  a{color:var(--accent-dark)}
   button{font:inherit;cursor:pointer}
   input,select,textarea{font:inherit;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#fff;width:100%}
-  input:focus,select:focus,textarea:focus{outline:2px solid var(--teal);outline-offset:0;border-color:var(--teal)}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
   label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:12px 0 5px}
-  .btn{display:inline-block;background:var(--teal);color:#fff;border:none;padding:11px 18px;border-radius:10px;font-weight:700;text-decoration:none;text-align:center}
-  .btn:hover{background:#0f9d8c}
+  .btn{display:inline-block;background:var(--accent);color:#fff;border:none;padding:11px 18px;border-radius:10px;font-weight:700;text-decoration:none;text-align:center}
+  .btn:hover{background:var(--accent-dark)}
   .btn.secondary{background:#fff;color:var(--navy);border:1px solid var(--border)}
   .btn.danger{background:#fff;color:var(--red);border:1px solid #ecc}
   .btn.small{padding:6px 12px;font-size:14px;border-radius:8px}
@@ -28,11 +28,11 @@
   .muted{color:var(--muted)} .small{font-size:13px} .right{text-align:right}
   .row{display:flex;gap:12px;flex-wrap:wrap} .row>*{flex:1;min-width:140px}
   .error{background:#fdecea;color:var(--red);border:1px solid #f5c6c0;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
-  .notice{background:#e6f7f4;color:var(--teal-dark);border:1px solid #bfe8e1;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
+  .notice{background:#FFF7ED;color:var(--accent-dark);border:1px solid #FED7AA;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
   /* header */
   header.topbar{background:var(--navy);color:#fff;padding:0 18px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:20}
   .logo{font-size:22px;font-weight:800;letter-spacing:-.02em;padding:14px 0;color:#fff;text-decoration:none;white-space:nowrap}
-  .logo span{color:var(--teal)}
+  .logo span{color:var(--accent-vivid)}
   nav.mainnav{display:flex;gap:2px;flex-wrap:wrap;margin-left:auto}
   nav.mainnav button{background:none;border:none;color:#c9d6ee;padding:10px 12px;border-radius:8px;font-weight:600}
   nav.mainnav button.active{background:var(--navy2);color:#fff}
@@ -49,6 +49,29 @@
   .features .card{margin:0}
   .features h3{margin:0 0 6px;color:var(--navy);font-size:17px}
   .authwrap{max-width:460px;margin:0 auto}
+  .btn.vivid{background:var(--accent-vivid)}
+  .btn.vivid:hover{background:var(--accent)}
+  /* v3: demo bar, landing samples, footer, trust pages */
+  .demobar{background:var(--navy);color:#fff;border-radius:var(--radius);padding:14px 16px;margin-bottom:16px;border-left:6px solid var(--accent-vivid)}
+  .demobar .steps{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .demobar .steps button{background:var(--accent-vivid);color:#fff;border:none;padding:8px 12px;border-radius:8px;font-weight:700;font-size:14px}
+  .demobar .steps button:hover{background:var(--accent)}
+  .demobar .steps button.exit{background:#fff;color:var(--navy)}
+  .samplegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:16px}
+  .samplecard{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
+  .samplecard h3{margin:6px 0 4px;color:var(--navy);font-size:16px}
+  .sampletag{display:inline-block;background:#FFEDD5;color:var(--accent-dark);font-size:11px;font-weight:800;letter-spacing:.06em;padding:2px 8px;border-radius:999px;text-transform:uppercase}
+  table.sample{width:100%;border-collapse:collapse;margin-top:10px;font-size:15px}
+  table.sample td{padding:6px 4px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+  table.sample td.r{text-align:right;white-space:nowrap}
+  table.sample tr.total td{border-bottom:none;font-weight:800;color:var(--navy);font-size:16px}
+  footer.sitefoot{border-top:1px solid var(--border);margin-top:34px;padding:20px 4px 8px;text-align:center}
+  footer.sitefoot nav{display:flex;gap:8px 18px;flex-wrap:wrap;justify-content:center;margin-bottom:8px}
+  footer.sitefoot a{font-weight:600}
+  .prose{max-width:760px;margin:0 auto}
+  .prose h2{margin-top:24px}
+  .prose ul{padding-left:20px}
+  .prose li{margin:4px 0}
   /* dashboard */
   .statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:16px}
   .stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px}
@@ -61,11 +84,11 @@
   table.list th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
   .chip{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;text-transform:capitalize}
   .chip.draft{background:#eef1f7;color:var(--muted)} .chip.sent{background:#e3ecfd;color:#2456a6}
-  .chip.paid{background:#e6f7f4;color:var(--green)} .chip.overdue{background:#fdecea;color:var(--red)}
+  .chip.paid{background:#E7F6EC;color:var(--green)} .chip.overdue{background:#fdecea;color:var(--red)}
   .chip.cancelled{background:#eee;color:#888;text-decoration:line-through}
   .chip.unpaid{background:#fdf3e0;color:var(--amber)} .chip.partial{background:#e3ecfd;color:#2456a6}
-  .chip.active{background:#e6f7f4;color:var(--green)} .chip.paused{background:#eef1f7;color:var(--muted)}
-  .chip.accepted{background:#e6f7f4;color:var(--green)} .chip.declined{background:#fdecea;color:var(--red)}
+  .chip.active{background:#E7F6EC;color:var(--green)} .chip.paused{background:#eef1f7;color:var(--muted)}
+  .chip.accepted{background:#E7F6EC;color:var(--green)} .chip.declined{background:#fdecea;color:var(--red)}
   .chip.expired{background:#eee;color:#888} .chip.converted{background:#efe9fd;color:#5b3ea8}
   .lineitem{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#fbfcfe}
   .lirow{display:flex;gap:8px;flex-wrap:wrap}
@@ -116,6 +139,7 @@
       <h1>Bookkeeping that speaks Canadian.</h1>
       <p>Invoices, expenses and GST/HST — handled properly for every province, without the accounting degree. Know what you earned, what you owe, and what the CRA expects, at a glance.</p>
       <button class="btn" onclick="showAuth('signup')">Create your free account</button>
+      <button class="btn vivid" onclick="startDemo()">▶ Watch 2-Minute Demo</button>
       <button class="btn secondary" onclick="showAuth('login')">Log in</button>
     </div>
     <div class="features">
@@ -123,6 +147,34 @@
       <div class="card"><h3>🧾 Expenses &amp; credits</h3><p class="muted">Track what you spend and the GST/HST you paid, so every input tax credit you are owed shows up at filing time.</p></div>
       <div class="card"><h3>📊 Reports that make sense</h3><p class="muted">Profit &amp; loss and a GST/HST report that tells you exactly what to remit — or what refund to expect.</p></div>
       <div class="card"><h3>🍁 Made for Canada</h3><p class="muted">All thirteen provinces and territories, CAD throughout, and your numbers stay yours.</p></div>
+    </div>
+
+    <h2 style="margin:28px 0 4px">Made for Canada — shown, not just said</h2>
+    <p class="muted" style="margin-top:0">Canadian taxes are the whole point of VayloBooks. Here is exactly what an invoice and a GST/HST summary look like inside — sample figures from the live demo, calculated the same way the app will calculate yours.</p>
+    <div class="samplegrid">
+      <div class="samplecard">
+        <span class="sampletag">Sample invoice</span>
+        <h3>Maple Lane Bakery — Toronto, ON</h3>
+        <p class="small muted" style="margin:0">Invoice INV-1001 · for Harbour Café</p>
+        <table class="sample">
+          <tr><td>Sourdough loaf × 40</td><td class="r">$340.00</td></tr>
+          <tr><td>Butter croissants (box of 6) × 10</td><td class="r">$180.00</td></tr>
+          <tr><td>Subtotal</td><td class="r">$520.00</td></tr>
+          <tr><td>HST 13% (Ontario)</td><td class="r">$67.60</td></tr>
+          <tr class="total"><td>Total</td><td class="r">$587.60</td></tr>
+        </table>
+      </div>
+      <div class="samplecard">
+        <span class="sampletag">Sample GST/HST summary</span>
+        <h3>What the bakery owes this quarter</h3>
+        <p class="small muted" style="margin:0">From the GST/HST report · current quarter</p>
+        <table class="sample">
+          <tr><td>HST collected on sales</td><td class="r">$191.75</td></tr>
+          <tr><td>Less: HST paid on expenses &amp; bills (credits)</td><td class="r">− $147.68</td></tr>
+          <tr class="total"><td>Net HST owing</td><td class="r">$44.07</td></tr>
+        </table>
+        <p class="small muted">Every province and territory is built in — GST, HST, PST and QST, split the way the CRA expects. Tap “Watch 2-Minute Demo” above to see these very numbers in the real app.</p>
+      </div>
     </div>
 
     <div class="authwrap">
@@ -155,11 +207,39 @@
         </form>
       </div>
     </div>
+
+    <footer class="sitefoot">
+      <nav>
+        <a href="#/about" onclick="return navTrust(event,'about')">About</a>
+        <a href="#/contact" onclick="return navTrust(event,'contact')">Contact</a>
+        <a href="#/privacy" onclick="return navTrust(event,'privacy')">Privacy Policy</a>
+        <a href="#/terms" onclick="return navTrust(event,'terms')">Terms of Service</a>
+        <a href="#/security" onclick="return navTrust(event,'security')">Security &amp; Your Data</a>
+      </nav>
+      <p class="small muted" style="margin:0">VayloBooks — simple bookkeeping for Canadian small businesses.</p>
+    </footer>
   </section>
 
   <!-- ======= the app ======= -->
   <section id="app" class="hidden">
+    <div id="demoBar" class="demobar hidden">
+      <strong>🧁 You're exploring a live demo with sample data.</strong>
+      <span class="small" style="color:#c9d6ee">This is Maple Lane Bakery, a made-up Toronto bakery. Try the five things owners do most — nothing here is real, and the demo resets itself for the next visitor.</span>
+      <div class="steps">
+        <button onclick="demoStep(1)">1 · Create an invoice</button>
+        <button onclick="demoStep(2)">2 · Record an expense</button>
+        <button onclick="demoStep(3)">3 · See the HST calculated</button>
+        <button onclick="demoStep(4)">4 · View profit &amp; loss</button>
+        <button onclick="demoStep(5)">5 · Check tax owing</button>
+        <button class="exit" onclick="demoExit()">Exit demo</button>
+      </div>
+    </div>
     <div id="viewRoot"></div>
+  </section>
+
+  <!-- ======= trust pages (v3) ======= -->
+  <section id="trustView" class="hidden">
+    <div class="prose" id="trustRoot"></div>
   </section>
 </main>
 
@@ -250,6 +330,159 @@ $('#resetForm').addEventListener('submit', async e => {
 });
 $('#logoutBtn').addEventListener('click', async () => { await apiSend('/api/logout','POST',{}).catch(()=>{}); location.href='/'; });
 
+/* ---------------- trust pages (v3) ---------------- */
+const TRUST_BACK = '<p style="margin-top:28px"><a href="#/" onclick="return navHome(event)">← Back to VayloBooks</a></p>';
+const TRUST_PAGES = {
+  about:
+    '<h1>About VayloBooks</h1>' +
+    '<p>VayloBooks is a bookkeeping app designed and built in Ontario, Canada, for Canadian small businesses.</p>' +
+    '<p>Most accounting software is built for the United States first and adapted for Canada later. VayloBooks starts with Canada: GST, HST, PST and QST for all thirteen provinces and territories are built in, so the tax on every invoice line is calculated the way the CRA expects — and the GST/HST you pay on your expenses is tracked as input tax credits you can claim back.</p>' +
+    '<h2>What it does</h2><ul>' +
+    '<li>Invoices and estimates, with discounts, P.O. numbers and your own logo</li>' +
+    '<li>Bills and vendors, so what you owe is as clear as what you are owed</li>' +
+    '<li>Expenses, with receipt photos attached</li>' +
+    '<li>Recurring invoices for regular customers</li>' +
+    '<li>Profit &amp; loss and GST/HST reports that tell you what to remit — or what refund to expect</li></ul>' +
+    '<p>VayloBooks keeps your books in order day to day. It is not an accounting firm and it does not file your taxes for you — but your accountant will be glad you showed up with clean numbers.</p>' +
+    TRUST_BACK,
+  contact:
+    '<h1>Contact Us</h1>' +
+    '<p>The fastest way to reach us is email:</p>' +
+    '<p style="font-size:19px"><a href="mailto:hello@vaylobooks.com">hello@vaylobooks.com</a></p>' +
+    '<p>Support replies come from that same address. If you are waiting on an answer, add it to your contacts and check your spam folder once.</p>' +
+    '<p>Account emails — verification and password resets — also come from hello@vaylobooks.com. If a verification email does not arrive within a few minutes, check spam first, then write to us and we will sort it out.</p>' +
+    TRUST_BACK,
+  privacy:
+    '<h1>Privacy Policy</h1>' +
+    '<p class="muted">Last updated December 2026</p>' +
+    '<p>VayloBooks is a bookkeeping service for Canadian small businesses. This policy explains, in plain language, what information we collect, why, and the choices you have.</p>' +
+    '<h2>What we collect</h2><ul>' +
+    '<li><strong>Your account:</strong> your email address and your password. Your password is never stored in plain text — only as a salted cryptographic hash (see Security &amp; Your Data).</li>' +
+    '<li><strong>Your business data:</strong> the information you enter to do your bookkeeping — your business profile, customers, vendors, invoices, estimates, bills, expenses, income and products, plus any logo or receipt files you upload.</li>' +
+    '<li><strong>Basic technical data:</strong> a session cookie that keeps you signed in, and standard server logs used to run and protect the service.</li></ul>' +
+    '<h2>Why we collect it</h2>' +
+    '<p>Only to run your books: showing your dashboard and reports, generating your invoices and statements, and sending account emails such as verification and password-reset messages.</p>' +
+    '<h2>Who it is shared with</h2>' +
+    '<p>We do not sell your personal information or your business data. We share data only with the service providers we need in order to run VayloBooks:</p><ul>' +
+    '<li><strong>Railway</strong> — hosts the app and its data (cloud servers in the US East region).</li>' +
+    '<li><strong>Resend</strong> — sends account emails (verification and password reset) on our behalf.</li></ul>' +
+    '<p>We may also disclose information if the law requires it.</p>' +
+    '<h2>Your choices</h2><ul>' +
+    '<li><strong>Export:</strong> you can download a copy of your data at any time from inside the app — a transactions CSV, or a full backup of everything.</li>' +
+    '<li><strong>Delete:</strong> email us at <a href="mailto:hello@vaylobooks.com">hello@vaylobooks.com</a> and we will delete your account and its data.</li>' +
+    '<li><strong>Correct:</strong> almost everything you enter can be edited or deleted by you, directly in the app.</li></ul>' +
+    '<h2>Questions</h2>' +
+    '<p>For anything about privacy, write to <a href="mailto:hello@vaylobooks.com">hello@vaylobooks.com</a>.</p>' +
+    TRUST_BACK,
+  terms:
+    '<h1>Terms of Service</h1>' +
+    '<p class="muted">Last updated December 2026</p>' +
+    '<h2>The service</h2>' +
+    '<p>VayloBooks provides online bookkeeping software for small businesses: invoicing, expense tracking and GST/HST reporting tools. By creating an account, you agree to these terms.</p>' +
+    '<h2>Your account</h2><ul>' +
+    '<li>Keep your login details to yourself; you are responsible for activity under your account.</li>' +
+    '<li>Provide accurate information when you sign up.</li></ul>' +
+    '<h2>Your records are your responsibility</h2>' +
+    '<p>VayloBooks is a tool, not an accountant, bookkeeper or tax advisor. Its calculations are based on the information you enter and on the tax rates built into the app.</p><ul>' +
+    '<li>You are responsible for the accuracy of the records you enter.</li>' +
+    '<li>You are responsible for reviewing your reports, and for your own tax filings, remittances and deadlines with the Canada Revenue Agency and your province.</li>' +
+    '<li>If a number matters, check it — or have your accountant check it.</li></ul>' +
+    '<h2>Acceptable use</h2><ul>' +
+    '<li>Do not use VayloBooks for anything unlawful.</li>' +
+    '<li>Do not try to access anyone else\u2019s account or data, or interfere with the service.</li>' +
+    '<li>Do not upload anything you do not have the right to store.</li></ul>' +
+    '<h2>Availability and changes</h2>' +
+    '<p>We work to keep VayloBooks available and improving, but the service is provided \u201cas is\u201d and we do not guarantee it will be uninterrupted or error-free. We may change features over time; if a change materially affects your account, we will aim to let you know by email.</p>' +
+    '<h2>Liability</h2>' +
+    '<p>To the maximum extent permitted by law, VayloBooks is not liable for indirect or consequential losses — including tax penalties, interest, or missed-filing costs — arising from inaccurate records, missed deadlines, or use of the service. Nothing in these terms limits liability that cannot be limited by law.</p>' +
+    '<h2>Ending your account</h2>' +
+    '<p>You can stop using VayloBooks at any time. Email <a href="mailto:hello@vaylobooks.com">hello@vaylobooks.com</a> to have your account and its data deleted.</p>' +
+    TRUST_BACK,
+  security:
+    '<h1>Security &amp; Your Data</h1>' +
+    '<p class="muted">Last updated December 2026</p>' +
+    '<p>Your books are sensitive. Here is, plainly, how VayloBooks protects them — and where they live.</p>' +
+    '<h2>How your data is protected</h2><ul>' +
+    '<li><strong>Encrypted in transit:</strong> every connection to VayloBooks uses HTTPS, so your data is encrypted while it travels between your device and our servers.</li>' +
+    '<li><strong>Passwords are hashed:</strong> your password is stored only as a scrypt hash with a unique salt for your account. We cannot see it — and neither can anyone who reads the database.</li>' +
+    '<li><strong>Accounts are kept separate:</strong> every account\u2019s data is stored in its own partition, and the app only ever shows you your own business\u2019s data.</li>' +
+    '<li><strong>Sessions expire:</strong> a login session lasts at most 30 days.</li></ul>' +
+    '<h2>Where your data lives</h2>' +
+    '<p>VayloBooks runs on Railway cloud servers in the US East region. Account emails (verification and password resets) are sent through Resend.</p>' +
+    '<h2>Backups and exports — your policy</h2>' +
+    '<p>You can download a copy of your data at any time, from the Reports screen inside the app:</p><ul>' +
+    '<li>a <strong>transactions CSV</strong> — every invoice, expense, income entry and bill, in a spreadsheet-friendly file;</li>' +
+    '<li>a <strong>full backup (JSON)</strong> — your complete business data, including customers, products and settings.</li></ul>' +
+    '<p>We recommend downloading a backup before your filing deadlines and keeping it with the rest of your records.</p>' +
+    '<h2>If something looks wrong</h2>' +
+    '<p>If you think someone else has accessed your account, change your password right away and email <a href="mailto:hello@vaylobooks.com">hello@vaylobooks.com</a>.</p>' +
+    TRUST_BACK,
+};
+const TRUST_ROUTES = { about: 1, contact: 1, privacy: 1, terms: 1, security: 1 };
+function showTrust(page){
+  const html = TRUST_PAGES[page];
+  if(!html) return;
+  $('#trustRoot').innerHTML = html;
+  $('#landing').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#trustView').classList.remove('hidden');
+  window.scrollTo(0, 0);
+}
+function closeTrust(){
+  $('#trustView').classList.add('hidden');
+  if(ME) $('#app').classList.remove('hidden');
+  else $('#landing').classList.remove('hidden');
+  if(location.hash) history.replaceState({}, '', location.pathname + location.search);
+}
+function navTrust(e, page){
+  if(e) e.preventDefault();
+  if(location.hash !== '#/' + page) history.pushState({}, '', '#/' + page);
+  showTrust(page);
+  return false;
+}
+function navHome(e){
+  if(e) e.preventDefault();
+  closeTrust();
+  return false;
+}
+window.addEventListener('hashchange', () => {
+  const m = location.hash.match(/^#\/(\w+)$/);
+  if(m && TRUST_ROUTES[m[1]]) showTrust(m[1]);
+  else if((location.hash === '' || location.hash === '#/') && !$('#trustView').classList.contains('hidden')) closeTrust();
+});
+
+/* ---------------- live demo (v3) ---------------- */
+async function startDemo(){
+  showErr($('#authError'), '');
+  try{
+    await apiSend('/api/demo-login', 'POST', {});
+    await bootApp();
+    window.scrollTo(0, 0);
+  }catch(err){
+    showErr($('#authError'), err.message);
+    $('#authCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+async function demoStep(n){
+  if(n === 1){ await go('invoices'); invoiceForm(); }
+  else if(n === 2){ await go('expenses'); expenseForm(); }
+  else if(n === 3){
+    await go('invoices');
+    const inv = INVOICES.find(i => i.number === 'INV-1001') || INVOICES[0];
+    if(inv) invoiceOpen(inv.id);
+  }
+  else if(n === 4){ await go('reports'); }
+  else if(n === 5){
+    await go('reports');
+    const h = document.getElementById('taxReportHead');
+    if(h) h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+async function demoExit(){
+  await apiSend('/api/logout', 'POST', {}).catch(() => {});
+  location.href = '/';
+}
+
 /* ---------------- app boot & navigation ---------------- */
 function applyBranding(){
   const b = CURRENT_BIZ || {};
@@ -258,7 +491,7 @@ function applyBranding(){
   else { img.classList.add('hidden'); img.removeAttribute('src'); }
   const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '';
   $('#topbar').style.borderBottom = accent ? ('3px solid ' + accent) : '';
-  if(accent) document.documentElement.style.setProperty('--teal', accent);
+  if(accent) document.documentElement.style.setProperty('--accent', accent);
 }
 async function refreshLookups(){
   const c = await apiGet('/api/customers'); CUSTOMERS = c.customers;
@@ -273,14 +506,16 @@ async function bootApp(){
   await refreshLookups();
   applyBranding();
   $('#landing').classList.add('hidden');
+  $('#trustView').classList.add('hidden');
   $('#app').classList.remove('hidden');
   $('#appNav').classList.remove('hidden');
+  $('#demoBar').classList.toggle('hidden', !ME.demo);
   go('dashboard');
 }
 function go(view){
   currentView = view;
   $$('#appNav button[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view===view));
-  ({dashboard: renderDashboard, invoices: renderInvoices, estimates: renderEstimates,
+  return ({dashboard: renderDashboard, invoices: renderInvoices, estimates: renderEstimates,
     recurring: renderRecurring, customers: renderCustomers, bills: renderBills,
     vendors: renderVendors, expenses: renderExpenses, incomes: renderIncomes,
     products: renderProducts, reports: renderReports,
@@ -1053,7 +1288,7 @@ async function renderReports(){
     '<a class="btn secondary" id="csvLink" href="/api/export/transactions.csv">Download transactions (CSV)</a> ' +
     '<a class="btn secondary" href="/api/export/backup.json">Download full backup</a>' +
     '<div id="reportOut" style="margin-top:20px"></div></div>';
-  loadReports();
+  await loadReports();
 }
 async function loadReports(){
   const preset = $('#rPreset').value;
@@ -1079,7 +1314,7 @@ async function loadReports(){
     (catRows || '<tr><td class="muted">No expenses in this period</td><td></td></tr>') +
     '<tr><td><strong>Total expenses</strong></td><td class="right"><strong>'+fmt(pl.expensesCents)+'</strong></td></tr>' +
     '<tr><td><strong>Net profit</strong></td><td class="right"><strong>'+fmt(pl.netProfitCents)+'</strong></td></tr></table>' +
-    '<h2 style="margin-top:26px">GST/HST report</h2>' +
+    '<h2 style="margin-top:26px" id="taxReportHead">GST/HST report</h2>' +
     '<table class="list">' +
     '<tr><td>GST/HST collected on sales</td><td class="right">'+fmt(tx.federalCollectedCents)+'</td></tr>' +
     '<tr><td>Less: GST/HST you paid on expenses (credits)</td><td class="right">− '+fmt(tx.itcCents)+'</td></tr>' +
@@ -1119,7 +1354,7 @@ async function renderSettings(){
     '<div><label>Next invoice number</label><input id="bNext" type="number" value="'+esc(b.nextInvoiceNumber||1001)+'"></div></div>' +
     '<div class="row"><div><label>Estimate number prefix</label><input id="bEstPrefix" value="'+esc(b.estimatePrefix||'EST')+'"></div>' +
     '<div><label>Next estimate number</label><input id="bEstNext" type="number" value="'+esc(b.nextEstimateNumber||1001)+'"></div>' +
-    '<div><label>Accent colour (invoices, statements, header)</label><input id="bAccent" type="color" value="'+esc(/^#[0-9a-fA-F]{6}$/.test(b.accentColor||'')?b.accentColor:'#14B8A6')+'" style="max-width:120px;padding:4px"></div></div>' +
+    '<div><label>Accent colour (invoices, statements, header)</label><input id="bAccent" type="color" value="'+esc(/^#[0-9a-fA-F]{6}$/.test(b.accentColor||'')?b.accentColor:'#F97316')+'" style="max-width:120px;padding:4px"></div></div>' +
     '<button class="btn" style="margin-top:16px" onclick="businessSave()">Save business details</button></div>' +
     '<div class="card"><h2>Business logo</h2><div class="error" id="lErr"></div><div class="notice" id="lOk"></div>' +
     (b.logoFile ? '<p><img src="/api/business/logo" alt="Your logo" style="max-height:70px;max-width:260px"> </p>' : '<p class="muted">No logo yet. It appears on your invoices, statements and at the top of the app.</p>') +
@@ -1184,6 +1419,10 @@ async function passwordSave(){
     $('#resetCard').scrollIntoView({behavior:'smooth'});
   }
   try{ await bootApp(); }catch(e){ /* not logged in — landing stays visible */ }
+  if(!ME){
+    const m = location.hash.match(/^#\/(\w+)$/);
+    if(m && TRUST_ROUTES[m[1]]) showTrust(m[1]);
+  }
 })();
 </script>
 </body>
