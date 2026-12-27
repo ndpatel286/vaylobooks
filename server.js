@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { Store } = require('./lib/store');
 const auth = require('./lib/auth');
+const demo = require('./lib/demo');
 const tax = require('./lib/tax');
 const reports = require('./lib/reports');
 const recurring = require('./lib/recurring');
@@ -111,6 +112,13 @@ function sessionUser(req) {
   const sess = db.sessions[idx];
   if (sess.expiresAt < Date.now()) { db.sessions.splice(idx, 1); store.save(); return null; }
   return db.users.find(u => u.id === sess.userId) || null;
+}
+
+/* Create a fresh login session for a user; returns the raw token. */
+function createSession(user) {
+  const token = auth.randomToken(32);
+  db.sessions.push({ tokenHash: auth.hashToken(token), userId: user.id, expiresAt: Date.now() + SESSION_DAYS * 24 * 3600 * 1000 });
+  return token;
 }
 
 function setSessionCookie(res, token) {
@@ -379,6 +387,7 @@ async function handleSignup(req, res) {
   const body = await readBody(req);
   const email = cleanStr(body.email, 200).trim().toLowerCase();
   const password = String(body.password || '');
+  if (email === demo.DEMO_EMAIL) return json(res, 400, { error: 'That email address is reserved for the live demo. Please use your own email — or tap “Watch 2-Minute Demo” to look around.' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: 'Please enter a valid email address.' });
   if (password.length < 8) return json(res, 400, { error: 'Password must be at least 8 characters.' });
   if (findUserByEmail(email)) return json(res, 400, { error: 'An account with this email already exists. Try logging in.' });
@@ -402,11 +411,37 @@ async function handleLogin(req, res) {
     return json(res, 401, { error: 'Email or password is not correct.' });
   }
   if (!user.verified) return json(res, 403, { error: 'Please verify your email first — check your inbox for the verification link.', needsVerify: true });
-  const token = auth.randomToken(32);
-  db.sessions.push({ tokenHash: auth.hashToken(token), userId: user.id, expiresAt: Date.now() + SESSION_DAYS * 24 * 3600 * 1000 });
+  const token = createSession(user);
   await store.save();
   setSessionCookie(res, token);
   return json(res, 200, { ok: true, email: user.email });
+}
+
+/*
+ * Live demo login (v3): no password. Finds-or-creates the demo user,
+ * reseeds its data partition fresh (every visitor gets the same clean
+ * sample business), clears its old sessions and uploads, and signs the
+ * visitor in with a normal session. It can only ever touch the demo
+ * account — no other user is looked up or modified here.
+ */
+async function handleDemoLogin(req, res) {
+  let user = findUserByEmail(demo.DEMO_EMAIL);
+  if (!user) {
+    const { salt, hash } = auth.hashPassword(auth.randomToken(24));
+    user = {
+      id: auth.newId(), email: demo.DEMO_EMAIL, passSalt: salt, passHash: hash,
+      verified: true, createdAt: new Date().toISOString(),
+    };
+    db.users.push(user);
+  }
+  user.verified = true;
+  demo.seedDemoData(store, user.id);
+  db.sessions = db.sessions.filter(s => s.userId !== user.id);
+  try { fs.rmSync(path.join(UPLOAD_DIR, user.id), { recursive: true, force: true }); } catch (e) { /* no uploads yet */ }
+  const token = createSession(user);
+  await store.save();
+  setSessionCookie(res, token);
+  return json(res, 200, { ok: true, email: user.email, demo: true });
 }
 
 async function handleLogout(req, res) {
@@ -437,7 +472,7 @@ async function handleVerify(req, res, url) {
 async function handleForgot(req, res) {
   const body = await readBody(req);
   const user = findUserByEmail(body.email);
-  if (user) await sendResetEmail(user);
+  if (user && !demo.isDemoUser(user)) await sendResetEmail(user); // the demo account has no mailbox and no real password
   return json(res, 200, { ok: true }); // same answer either way
 }
 
@@ -452,6 +487,7 @@ async function handleResetPassword(req, res) {
   }
   const user = db.users.find(u => u.id === db.resetTokens[idx].userId);
   if (!user) return json(res, 400, { error: 'This reset link is invalid or has expired.' });
+  if (demo.isDemoUser(user)) return json(res, 400, { error: 'The demo account password cannot be changed. Create your own free account to use VayloBooks for real.' });
   const { salt, hash: passHash } = auth.hashPassword(password);
   user.passSalt = salt;
   user.passHash = passHash;
@@ -1038,7 +1074,7 @@ async function handleApi(req, res, url, user) {
 
 function renderPrintPage(data, inv) {
   const b = data.business;
-  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#14B8A6';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#F97316';
   const c = tax.computeInvoice(inv, tax.todayString());
   const presented = presentInvoice(data, inv);
   const customer = data.customers.find(x => x.id === inv.customerId) || {};
@@ -1056,12 +1092,12 @@ function renderPrintPage(data, inv) {
 <html lang="en"><head><meta charset="utf-8"><title>Invoice ${esc(inv.number)} — ${esc(b.name || 'VayloBooks')}</title>
 <style>
   body{font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#14213a;margin:40px;font-size:14px}
-  h1{font-size:26px;margin:0;color:#0B1D3A} h2{font-size:15px;color:#0B1D3A;margin:22px 0 6px}
+  h1{font-size:26px;margin:0;color:#0A1B3D} h2{font-size:15px;color:#0A1B3D;margin:22px 0 6px}
   .accent{color:${accent}} .muted{color:#5a6a86} .r{text-align:right} table{width:100%;border-collapse:collapse;margin-top:8px}
   th,td{padding:7px 6px;border-bottom:1px solid #dfe6f0;text-align:left;vertical-align:top}
   th{border-bottom:2px solid ${accent};font-size:12px;text-transform:uppercase;letter-spacing:.04em}
   .top{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-top:6px solid ${accent};padding-top:16px}
-  .status{display:inline-block;padding:3px 10px;border-radius:999px;background:#e6f7f4;color:#0a6b5e;font-weight:600;font-size:12px;text-transform:capitalize}
+  .status{display:inline-block;padding:3px 10px;border-radius:999px;background:#FFEDD5;color:#C2410C;font-weight:600;font-size:12px;text-transform:capitalize}
   .totals td{border-bottom:none} .grand{font-size:16px;font-weight:700}
   .logoimg{max-height:64px;max-width:240px;display:block;margin-bottom:8px}
   @media print{ body{margin:16px} .noprint{display:none} }
@@ -1107,7 +1143,7 @@ ${(inv.payments || []).length ? `<h2>Payments</h2><table><thead><tr><th>Date</th
 
 function renderStatementPage(data, customerId, mode, from, to) {
   const b = data.business;
-  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#14B8A6';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#F97316';
   const st = reports.computeStatement(data, customerId, mode, from, to, tax.todayString());
   const customer = st.customer || {};
   let bodyHtml = '';
@@ -1130,7 +1166,7 @@ function renderStatementPage(data, customerId, mode, from, to) {
 <html lang="en"><head><meta charset="utf-8"><title>Statement — ${esc(customer.name || 'Customer')} — ${esc(b.name || 'VayloBooks')}</title>
 <style>
   body{font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#14213a;margin:40px;font-size:14px}
-  h1{font-size:24px;margin:0;color:#0B1D3A} h2{font-size:15px;color:#0B1D3A;margin:22px 0 6px}
+  h1{font-size:24px;margin:0;color:#0A1B3D} h2{font-size:15px;color:#0A1B3D;margin:22px 0 6px}
   .muted{color:#5a6a86} .r{text-align:right} table{width:100%;border-collapse:collapse;margin-top:8px}
   th,td{padding:7px 6px;border-bottom:1px solid #dfe6f0;text-align:left;vertical-align:top}
   th{border-bottom:2px solid ${accent};font-size:12px;text-transform:uppercase;letter-spacing:.04em}
@@ -1185,6 +1221,7 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/signup' && req.method === 'POST') return await handleSignup(req, res);
     if (url.pathname === '/api/login' && req.method === 'POST') return await handleLogin(req, res);
+    if (url.pathname === '/api/demo-login' && req.method === 'POST') return await handleDemoLogin(req, res);
     if (url.pathname === '/api/logout' && req.method === 'POST') return await handleLogout(req, res);
     if (url.pathname === '/api/verify' && req.method === 'GET') return await handleVerify(req, res, url);
     if (url.pathname === '/api/forgot' && req.method === 'POST') return await handleForgot(req, res);
@@ -1193,11 +1230,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/me') {
       const user = sessionUser(req);
       if (!user) return json(res, 401, { error: 'Not logged in.' });
-      return json(res, 200, { email: user.email, verified: user.verified, devMode: !EMAIL_ENABLED });
+      return json(res, 200, { email: user.email, verified: user.verified, devMode: !EMAIL_ENABLED, demo: demo.isDemoUser(user) });
     }
     if (url.pathname === '/api/change-password' && req.method === 'POST') {
       const user = sessionUser(req);
       if (!user) return json(res, 401, { error: 'Not logged in.' });
+      if (demo.isDemoUser(user)) return json(res, 403, { error: 'The demo account password cannot be changed. Create your own free account to use VayloBooks for real.' });
       return await handleChangePassword(req, res, user);
     }
 
