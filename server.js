@@ -1388,6 +1388,28 @@ const server = http.createServer(async (req, res) => {
       return res.end(renderStatementPage(data, cust.id, mode, url.searchParams.get('from') || '', url.searchParams.get('to') || ''));
     }
 
+    /*
+     * SEO basics (v4.1): real /robots.txt and /sitemap.xml. These must be
+     * explicit routes — serveStatic's SPA fallback would otherwise answer
+     * both with index.html. /invoice-view/ links are private customer
+     * links and /api/ is not crawlable content, so both are disallowed.
+     * The sitemap lists only the homepage: every other app view is a
+     * hash route inside the SPA, not a separate URL.
+     */
+    if (url.pathname === '/robots.txt' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /invoice-view/\nSitemap: https://vaylobooks.com/sitemap.xml\n');
+    }
+    if (url.pathname === '/sitemap.xml' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      return res.end('<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+        '  <url>\n' +
+        '    <loc>https://vaylobooks.com/</loc>\n' +
+        '  </url>\n' +
+        '</urlset>\n');
+    }
+
     return serveStatic(req, res, url);
   } catch (err) {
     console.error('[vaylobooks] request error:', err);
