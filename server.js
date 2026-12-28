@@ -14,6 +14,7 @@ const tax = require('./lib/tax');
 const reports = require('./lib/reports');
 const recurring = require('./lib/recurring');
 const csvimport = require('./lib/csvimport');
+const suggest = require('./lib/suggest');
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -1083,6 +1084,29 @@ async function handleApi(req, res, url, user) {
           return { kind: 'bill', id: bill.id, label: 'Bill' + (bill.number ? ' ' + bill.number : '') + (bill.vendorName ? ' · ' + bill.vendorName : '') };
       }
     }
+    // Likely part-payment: the amount is smaller than the open balance
+    // and the statement line actually names the customer/vendor.
+    const nameHit = name => {
+      const words = String(name || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+      const d = ' ' + String(r.description || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+      return words.some(w => d.includes(' ' + w + ' '));
+    };
+    if (r.flow === 'in' || (!r.flow && r.type === 'income')) {
+      for (const inv of data.invoices || []) {
+        if (inv.storedStatus !== 'sent') continue;
+        const c = tax.computeInvoice(inv, todayS);
+        if (c.balanceCents > 0 && r.amountCents < c.balanceCents && nameHit(inv.customerName))
+          return { kind: 'invoice', id: inv.id, label: 'Invoice ' + (inv.number || '') + (inv.customerName ? ' · ' + inv.customerName : ''), partial: true };
+      }
+    }
+    if (r.flow === 'out' || (!r.flow && r.type === 'expense')) {
+      for (const bill of data.bills || []) {
+        if (bill.storedStatus === 'draft' || bill.storedStatus === 'cancelled') continue;
+        const c = tax.computeBill(bill, todayS);
+        if (c.balanceCents > 0 && r.amountCents < c.balanceCents && nameHit(bill.vendorName))
+          return { kind: 'bill', id: bill.id, label: 'Bill' + (bill.number ? ' ' + bill.number : '') + (bill.vendorName ? ' · ' + bill.vendorName : ''), partial: true };
+      }
+    }
     return null;
   }
 
@@ -1095,6 +1119,7 @@ async function handleApi(req, res, url, user) {
       const rows = parsed.rows.map(r => Object.assign({}, r, {
         duplicate: r.ok ? csvimport.findDuplicate(r, data) : null,
         match: r.ok ? findImportMatch(r, data) : null,
+        suggestion: (r.ok && r.type === 'expense') ? suggest.suggestCategory(r.description, data) : null,
       }));
       return json(res, 200, { headerFound: parsed.headerFound, rows });
     }
