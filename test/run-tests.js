@@ -917,6 +917,50 @@ async function smoke() {
       assert.strictEqual((await req('GET', '/api/incomes')).data.incomes.length, incomesBefore, 'no double-counted income');
     });
 
+    await checkAsync('HTTP v6: import preview suggests categories (starter + learned) on expense rows', async () => {
+      const csv = 'Date,Description,Amount\n' + TODAY + ',ESSO GAS BAR,-45.20\n' + TODAY + ',TORONTO HYDRO,-158.20\n' + TODAY + ',ZZZZ RANDOM,-10.00\n';
+      const p = await req('POST', '/api/import/preview', { csv });
+      assert.strictEqual(p.status, 200);
+      assert.strictEqual(p.data.rows[0].suggestion.category, 'Vehicle');
+      assert.strictEqual(p.data.rows[0].suggestion.source, 'starter');
+      assert.strictEqual(p.data.rows[1].suggestion.category, 'Utilities');
+      assert.strictEqual(p.data.rows[2].suggestion, null);
+      // Learned: record an expense with a distinctive vendor, then re-preview.
+      const e = await req('POST', '/api/expenses', { date: TODAY, vendor: 'Bean Supply Co', category: 'Supplies', preTaxCents: 1000, taxCents: 130 });
+      assert.strictEqual(e.status, 201);
+      const p2 = await req('POST', '/api/import/preview', { csv: 'Date,Description,Amount\n' + TODAY + ',BEAN SUPPLY CO,-25.00\n' });
+      assert.strictEqual(p2.data.rows[0].suggestion.category, 'Supplies');
+      assert.strictEqual(p2.data.rows[0].suggestion.source, 'history');
+    });
+
+    await checkAsync('HTTP v6: a named part-payment is suggested as a partial match and records against the balance', async () => {
+      const cust = await req('POST', '/api/customers', { name: 'Zephyr Widgets', email: 'z@example.com' });
+      assert.strictEqual(cust.status, 201);
+      const inv = await req('POST', '/api/invoices', {
+        customerId: cust.data.customer.id, issueDate: TODAY, dueDate: '2999-01-01', storedStatus: 'sent',
+        lines: [{ description: 'Big job', qty: 1, unitPriceCents: 20000, taxComponents: [] }],
+      });
+      assert.strictEqual(inv.status, 201);
+      const pay = await req('POST', '/api/invoices/' + inv.data.invoice.id + '/payments', { amountCents: 5000, date: TODAY, method: 'E-transfer' });
+      assert.strictEqual(pay.status, 201);
+      const csv = 'Date,Description,Amount\n' + TODAY + ',Payment from Zephyr Widgets,100.00\n';
+      const p = await req('POST', '/api/import/preview', { csv });
+      assert.strictEqual(p.status, 200);
+      assert.ok(p.data.rows[0].match, 'partial match offered');
+      assert.strictEqual(p.data.rows[0].match.partial, true);
+      assert.strictEqual(p.data.rows[0].match.id, inv.data.invoice.id);
+      const r = await req('POST', '/api/import/confirm', { rows: [
+        { type: 'income', date: TODAY, description: 'Payment from Zephyr Widgets', amountCents: 10000, taxCents: 0, payMatch: p.data.rows[0].match },
+      ] });
+      assert.strictEqual(r.data.matched, 1);
+      const after = await req('GET', '/api/invoices/' + inv.data.invoice.id);
+      assert.strictEqual(after.data.invoice.computed.balanceCents, 5000);
+      assert.strictEqual(after.data.invoice.computed.paidCents, 15000);
+      // Invoices keep computed status 'sent' with a part payment; the UI
+      // derives the 'Partial' label from paidCents/balanceCents.
+      assert.strictEqual(after.data.invoice.computed.status, 'sent');
+    });
+
     await checkAsync('HTTP v5.1: aged receivables and cash-flow on the demo seed are exact', async () => {
       const demo = require('../lib/demo');
       const reports = require('../lib/reports');
