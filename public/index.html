@@ -164,6 +164,8 @@
   .impwrap table.list{min-width:760px}
   .impwrap input,.impwrap select{padding:7px 8px}
   .dupflag{display:block;color:var(--amber);font-weight:700;font-size:12px;margin-top:4px}
+  .matchflag{display:block;color:var(--green);font-weight:700;font-size:12px;margin-top:6px}
+  .matchflag input{width:auto;margin-right:4px}
   .taxrate{max-width:96px}
   /* v4: ~880px pass — the header wraps instead of clipping, paired form
      fields wrap to a comfortable width instead of squeezing/overlapping,
@@ -265,6 +267,14 @@
       <div class="card"><h3>🏦 Import your bank statement</h3><p class="muted">Bring in a CSV from your bank, review each line before it saves, and let duplicates get flagged for you.</p></div>
     </div>
 
+    <h2 style="margin:28px 0 4px">Built for the way you work</h2>
+    <p class="muted" style="margin-top:0">Whatever you sell — hours, jobs or goods — the books work the same honest way.</p>
+    <div class="features" style="margin-bottom:6px">
+      <div class="card"><h3>🔨 Trades &amp; construction</h3><p class="muted">Quote with an estimate, turn it into an invoice when the job is done, and let the tax calculate itself — from the office or the driveway.</p></div>
+      <div class="card"><h3>🛍️ Shops, cafés &amp; food</h3><p class="muted">Daily sales in, supplier bills tracked, and your GST/HST number ready and waiting when the quarter ends.</p></div>
+      <div class="card"><h3>💻 Freelancers &amp; services</h3><p class="muted">Invoice clients in any province with the right tax on every line, and email it straight from VayloBooks.</p></div>
+    </div>
+
     <h2 style="margin:28px 0 4px">Made for Canada — shown, not just said</h2>
     <p class="muted" style="margin-top:0">Canadian taxes are the whole point of VayloBooks. Here is exactly what an invoice and a GST/HST summary look like inside — sample figures from the live demo, calculated the same way the app will calculate yours.</p>
     <div class="samplegrid">
@@ -304,8 +314,10 @@
     <p class="muted" style="margin-top:0">The essentials for running a small business are free. A Pro plan with power features comes later, for businesses that want more — and right now, in early access, <strong>everything is switched on for everyone, free</strong>.</p>
     <div class="features" style="margin:14px 0">
       <div class="card"><span class="sampletag">Free</span><h3>Free — forever</h3>
+      <p class="muted" style="margin:0 0 4px">Good for sole proprietors, freelancers and new businesses.</p>
       <ul style="margin:8px 0 0;padding-left:20px"><li>Invoices &amp; estimates</li><li>Expenses &amp; bills</li><li>Customers &amp; vendors</li><li>Profit &amp; loss and GST/HST reports</li><li>CSV statement import</li><li>Dashboard</li></ul></div>
       <div class="card"><span class="sampletag">Coming soon</span><h3>Pro</h3>
+      <p class="muted" style="margin:0 0 4px">Good for growing businesses that want the extras.</p>
       <ul style="margin:8px 0 0;padding-left:20px"><li>Recurring invoices</li><li>Email invoices straight to customers</li><li>Advanced reports — Snapshot &amp; Aged Receivables</li><li>Receipt photos attached to expenses</li><li>Multi-user &amp; accountant access, when it arrives</li><li>Priority support</li></ul>
       <p class="small muted">Pro pricing has not been set yet — it will be published on our <a href="#/pricing" onclick="return navTrust(event,'pricing')">Pricing page</a> before Pro launches. No surprises.</p></div>
     </div>
@@ -773,6 +785,12 @@ async function renderDashboard(){
       '<div class="stat"><div class="k">GST/HST owing — this quarter</div><div class="v">'+fmt(d.quarterTaxNetCents)+'</div><div class="s">'+(d.quarterTaxNetCents<0?'You are in a refund position':'Estimate so far this quarter')+'</div></div>' +
       '<div class="stat"><div class="k">Money in — this quarter</div><div class="v">'+fmt(d.quarter.moneyInCents)+'</div><div class="s">Money out: '+fmt(d.quarter.moneyOutCents)+'</div></div>' +
     '</div>' +
+    (d.cashflow ? '<div class="card" style="margin-bottom:16px"><h2>Cash-flow outlook — next 30 days</h2>' +
+      '<div class="statgrid" style="margin:0">' +
+      '<div class="stat"><div class="k">Coming in</div><div class="v">'+fmt(d.cashflow.inCents + d.cashflow.overdueInCents)+'</div><div class="s">'+fmt(d.cashflow.inCents)+' due in 30 days'+(d.cashflow.overdueInCents?' · '+fmt(d.cashflow.overdueInCents)+' already overdue':'')+'</div></div>' +
+      '<div class="stat"><div class="k">Going out</div><div class="v">'+fmt(d.cashflow.outCents + d.cashflow.overdueOutCents)+'</div><div class="s">'+fmt(d.cashflow.outCents)+' due in 30 days'+(d.cashflow.overdueOutCents?' · '+fmt(d.cashflow.overdueOutCents)+' already overdue':'')+'</div></div>' +
+      '<div class="stat"><div class="k">Net outlook</div><div class="v">'+fmt(d.cashflow.netCents)+'</div><div class="s">'+(d.cashflow.netCents>=0?'More coming in than going out':'More going out than coming in — worth a look')+'</div></div>' +
+      '</div></div>' : '') +
     charts +
     '<div class="card"><h2>Recent activity</h2>' +
     (act ? '<table class="list"><tr><th>Date</th><th>What</th><th></th><th class="right">Amount</th></tr>'+act+'</table>'
@@ -1521,7 +1539,8 @@ function importPreviewHtml(r){
     return '<tr>' +
       '<td><input type="date" class="imp-date" value="'+esc(row.date)+'"></td>' +
       '<td><input class="imp-desc" value="'+esc(row.description)+'">' +
-        (row.duplicate ? '<div class="dupflag">⚠ Possible duplicate — a similar entry already exists for this date and amount.</div>' : '') + '</td>' +
+        (row.duplicate ? '<div class="dupflag">⚠ Possible duplicate — a similar entry already exists for this date and amount.</div>' : '') +
+        (row.match ? '<label class="matchflag"><input type="checkbox" class="imp-match" data-kind="'+row.match.kind+'" data-id="'+row.match.id+'" checked> ✓ This looks like the payment for '+esc(row.match.label)+' — record it as that payment, not as '+(row.match.kind==='invoice'?'income':'an expense')+'.</label>' : '') + '</td>' +
       '<td><input type="number" step="0.01" class="imp-amt" value="'+(row.amountCents/100)+'"></td>' +
       '<td><input type="number" step="0.01" class="imp-tax" value="'+(row.taxCents?row.taxCents/100:'')+'" placeholder="0.00"></td>' +
       '<td><select class="imp-type">'+typeOpts+'</select></td>' +
@@ -1536,17 +1555,20 @@ function importPreviewHtml(r){
 }
 async function importConfirm(){
   const dates = $$('#modalBox .imp-date'), descs = $$('#modalBox .imp-desc'), amts = $$('#modalBox .imp-amt'),
-        taxes = $$('#modalBox .imp-tax'), types = $$('#modalBox .imp-type'), cats = $$('#modalBox .imp-cat');
+        taxes = $$('#modalBox .imp-tax'), types = $$('#modalBox .imp-type'), cats = $$('#modalBox .imp-cat'),
+        matchBoxes = $$('#modalBox .imp-match');
   const rows = [];
   for(let i = 0; i < dates.length; i++){
+    const mb = matchBoxes[i];
     rows.push({ date: dates[i].value, description: descs[i].value, amountCents: toCents(amts[i].value),
-      taxCents: toCents(taxes[i].value), type: types[i].value, category: cats[i].value });
+      taxCents: toCents(taxes[i].value), type: types[i].value, category: cats[i].value,
+      payMatch: (mb && mb.checked) ? { kind: mb.dataset.kind, id: mb.dataset.id } : undefined });
   }
   try{
     const r = await apiSend('/api/import/confirm','POST',{ rows });
     closeModal();
     const created = (r.expenses || 0) + (r.incomes || 0);
-    alert('Imported ' + created + ' row' + (created===1?'':'s') + (r.skipped ? ' · ' + r.skipped + ' skipped' : '') + '.');
+    alert('Imported ' + created + ' row' + (created===1?'':'s') + (r.matched ? ' · ' + r.matched + ' recorded as payment' + (r.matched===1?'':'s') : '') + (r.skipped ? ' · ' + r.skipped + ' skipped' : '') + '.');
     renderExpenses();
   }catch(err){ showErr($('#mErr'), err.message); }
 }
