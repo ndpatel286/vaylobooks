@@ -234,6 +234,7 @@
     <button data-view="reports">Reports</button>
     <button data-view="accounts">Accounts</button>
     <button data-view="settings">Settings</button>
+    <select id="wsSwitch" class="hidden" title="Switch business" style="max-width:190px" onchange="wsSwitchTo(this.value)"></select>
     <button onclick="window.print()" title="Print the current page">🖨 Print</button>
     <button id="logoutBtn">Log out</button>
   </nav>
@@ -414,6 +415,7 @@
         <button class="exit" onclick="demoExit()">Exit demo</button>
       </div>
     </div>
+    <div id="inviteBar" class="hidden" style="background:#FFF7ED;border:1px solid #F97316;border-radius:10px;padding:12px 16px;margin-bottom:14px"></div>
     <div id="viewRoot"></div>
   </section>
 
@@ -722,6 +724,7 @@ async function bootApp(){
   $('#appNav').classList.remove('hidden');
   $('#demoBar').classList.toggle('hidden', !ME.demo);
   go('dashboard');
+  setupTeam();
 }
 function go(view){
   currentView = view;
@@ -1860,6 +1863,77 @@ function hbarRows(rows, nameOf, centsOf, alt){
     '<span class="hv">'+fmt(centsOf(r))+'</span></div>').join('');
 }
 
+/* ---------------- team access (v2.12) ---------------- */
+let WORKSPACES = [];
+async function setupTeam(){
+  try{
+    const r = await apiGet('/api/workspaces');
+    WORKSPACES = r.workspaces || [];
+    const sel = $('#wsSwitch');
+    const actives = WORKSPACES.filter(w => w.status === 'active');
+    if(actives.length > 1){
+      sel.innerHTML = actives.map(w => '<option value="'+esc(w.ownerId)+'"'+(w.active ? ' selected' : '')+'>'+esc(w.businessName)+(w.role !== 'owner' ? ' ('+esc(w.role)+')' : '')+'</option>').join('');
+      sel.classList.remove('hidden');
+    } else {
+      sel.classList.add('hidden');
+    }
+    const pending = WORKSPACES.filter(w => w.status === 'invited');
+    const bar = $('#inviteBar');
+    if(pending.length){
+      bar.innerHTML = '<strong>📩 You have been invited</strong> to help with ' +
+        pending.map(w => '<strong>'+esc(w.businessName)+'</strong> as '+esc(w.role)+' — <button class="btn small" onclick="acceptInviteById(\''+w.membershipId+'\')">Accept</button>').join(' · ');
+      bar.classList.remove('hidden');
+    } else {
+      bar.classList.add('hidden');
+    }
+  }catch(e){ /* team info is optional at boot */ }
+  let token = '';
+  try{ token = localStorage.getItem('vbInvite') || ''; if(token) localStorage.removeItem('vbInvite'); }catch(e){}
+  if(token){
+    try{
+      const r = await apiSend('/api/members/accept', 'POST', { token });
+      alert('Welcome! You now have ' + r.role + ' access to ' + (r.businessName || 'the business') + '. The page will reload into that business.');
+      location.reload();
+    }catch(err){ alert(err.message); }
+  }
+}
+async function wsSwitchTo(ownerId){
+  try{
+    await apiSend('/api/workspaces/switch', 'POST', { ownerId });
+    location.reload();
+  }catch(err){ alert(err.message); }
+}
+async function acceptInviteById(membershipId){
+  try{
+    const r = await apiSend('/api/members/accept', 'POST', { membershipId });
+    alert('Welcome! You now have ' + r.role + ' access to ' + (r.businessName || 'the business') + '. The page will reload into that business.');
+    location.reload();
+  }catch(err){ alert(err.message); }
+}
+async function teamInvite(){
+  const email = $('#tEmail').value.trim();
+  const role = $('#tRole').value;
+  if(!email){ showErr($('#tErr'), 'Enter the email address to invite.'); return; }
+  try{
+    const r = await apiSend('/api/members/invite', 'POST', { email, role });
+    const n = $('#tOk');
+    n.textContent = r.devMode
+      ? 'Invitation recorded for ' + email + ' (email is not switched on in this workspace, so nothing was actually sent).'
+      : 'Invitation emailed to ' + email + '. They accept it by signing in with that email.';
+    n.style.display = 'block'; showErr($('#tErr'), '');
+    renderSettings();
+  }catch(err){ showErr($('#tErr'), err.message); }
+}
+async function teamRole(id, role){
+  try{ await apiSend('/api/members/' + id, 'PUT', { role }); renderSettings(); }
+  catch(err){ alert(err.message); renderSettings(); }
+}
+async function teamRemove(id, email){
+  if(!confirm('Remove ' + email + ' from this business? They will lose access right away.')) return;
+  try{ await apiSend('/api/members/' + id, 'DELETE', {}); renderSettings(); }
+  catch(err){ alert(err.message); }
+}
+
 /* ---------------- accounts & reconciliation ---------------- */
 async function renderAccounts(){
   const r = await apiGet('/api/accounts');
@@ -2060,7 +2134,39 @@ async function renderSettings(){
     '<div class="card"><h2>Your account</h2><p class="muted">Signed in as '+esc(ME.email)+'</p><div class="error" id="pErr"></div><div class="notice" id="pOk"></div>' +
     '<div class="row"><div><label>Current password</label><input id="pCurrent" type="password"></div>' +
     '<div><label>New password</label><input id="pNew" type="password"></div></div>' +
-    '<button class="btn secondary" style="margin-top:14px" onclick="passwordSave()">Change password</button></div>';
+    '<button class="btn secondary" style="margin-top:14px" onclick="passwordSave()">Change password</button></div>' +
+    '<div class="card" id="teamCard"><h2>Team</h2><p class="muted">Loading…</p></div>';
+  fillTeamCard();
+}
+async function fillTeamCard(){
+  const card = $('#teamCard');
+  if(!card) return;
+  let ws = null;
+  try{ ws = await apiGet('/api/workspaces'); }catch(e){}
+  const myRole = ws ? ws.myRole : 'owner';
+  const roleNote = { owner: 'You own this business.', admin: 'You are an admin of this business — you can change everything except ownership, and invite editors and viewers.', editor: 'You are an editor of this business — you can work with all the records, but business settings and the team are managed by the owner.', viewer: 'You have view-only access to this business — you can look at everything, but nothing can be changed.' }[myRole] || '';
+  let html = '<h2>Team</h2><p class="muted">' + roleNote + '</p>';
+  if(myRole === 'owner' || myRole === 'admin'){
+    let members = [];
+    try{ const r = await apiGet('/api/members'); members = r.members || []; }catch(e){}
+    const rows = members.map(m =>
+      '<tr><td>'+esc(m.email)+'</td>' +
+      '<td>' + (myRole === 'owner'
+        ? '<select onchange="teamRole(\''+m.id+'\', this.value)" style="max-width:130px">' + ['admin','editor','viewer'].map(r2 => '<option value="'+r2+'"'+(m.role===r2?' selected':'')+'>'+r2+'</option>').join('') + '</select>'
+        : esc(m.role)) + '</td>' +
+      '<td>'+(m.status === 'invited' ? 'Invitation sent' : 'Active')+'</td>' +
+      '<td class="right"><button class="btn danger small" onclick="teamRemove(\''+m.id+'\',\''+esc(m.email)+'\')">Remove</button></td></tr>').join('');
+    html += (rows ? '<table class="list"><tr><th>Email</th><th>Role</th><th>Status</th><th></th></tr>'+rows+'</table>' : '<p class="muted">Nobody else has access yet.</p>') +
+      '<div class="error" id="tErr"></div><div class="notice" id="tOk"></div>' +
+      '<div class="row"><div><label>Invite by email</label><input id="tEmail" type="email" placeholder="person@example.com"></div>' +
+      '<div><label>Role</label><select id="tRole">' +
+      (myRole === 'owner' ? '<option value="admin">Admin — full access, can invite editors/viewers</option>' : '') +
+      '<option value="editor">Editor — can add and change records</option>' +
+      '<option value="viewer" selected>Viewer — can only look</option></select></div></div>' +
+      '<button class="btn" style="margin-top:12px" onclick="teamInvite()">Send invitation</button>' +
+      '<p class="small muted" style="margin-top:10px">Admins can do everything except change ownership. Editors can work with invoices, bills, expenses and the rest, but not business settings or the team. Viewers can look, and change nothing.</p>';
+  }
+  card.innerHTML = html;
 }
 async function businessSave(){
   const body = { name: $('#bName').value, ownerName: $('#bOwner').value, email: $('#bEmail').value, phone: $('#bPhone').value,
@@ -2109,6 +2215,10 @@ async function passwordSave(){
     }catch(e){ showErr($('#authError'), 'That verification link is invalid or has expired.'); }
     history.replaceState({}, '', '/');
     showAuth('login');
+  }
+  if(location.pathname === '/accept-invite' && params.get('token')){
+    try{ localStorage.setItem('vbInvite', params.get('token')); }catch(e){}
+    history.replaceState({}, '', '/');
   }
   if(location.pathname === '/reset' && params.get('token')){
     $('#authCard').classList.add('hidden');
