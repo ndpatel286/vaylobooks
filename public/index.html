@@ -1646,6 +1646,7 @@ async function importConfirm(){
   }catch(err){ showErr($('#mErr'), err.message); }
 }
 function expenseForm(id){
+  SCAN_FILE = null;
   const x = EXPENSES.find(e => e.id===id) || {};
   const cats = CATEGORIES.concat(x.category && !CATEGORIES.includes(x.category) ? [x.category] : []);
   const custOpts = '<option value="">— None —</option>' + CUSTOMERS.map(c => '<option value="'+c.id+'"'+(x.customerId===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('');
@@ -1663,9 +1664,103 @@ function expenseForm(id){
         '<button class="btn danger small" type="button" onclick="receiptRemove(\''+id+'\')">Remove</button></p>' : '') +
       '<div class="row"><div><input id="eReceipt" type="file" accept="image/*,.pdf"></div>' +
       '<div><button class="btn secondary" type="button" onclick="receiptUpload(\''+id+'\')">Upload receipt</button></div></div>'
-    : '<p class="small muted">Save the expense first, then edit it to attach a receipt.</p>') +
+    : '<div style="background:#FFF7ED;border:1px dashed #F97316;border-radius:10px;padding:12px 14px;margin-top:12px"><strong>📸 Have the receipt?</strong>' +
+      '<p class="small muted" style="margin:4px 0 8px">Add its photo and we will read the date, store name and amounts and fill them in below — check them before saving. The photo is attached to the expense when you save.</p>' +
+      '<input id="eScan" type="file" accept="image/*" onchange="receiptScan(this)">' +
+      '<div id="scanMsg" class="small" style="margin-top:6px"></div></div>') +
     '<div class="row" style="margin-top:16px"><button class="btn" onclick="expenseSave(\''+(id||'')+'\')">Save expense</button>' +
     '<button class="btn secondary" onclick="closeModal()">Cancel</button></div>');
+}
+let SCAN_FILE = null;
+function loadTesseract(){
+  return new Promise((resolve, reject) => {
+    if(window.Tesseract) return resolve();
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.0.5/dist/tesseract.min.js';
+    sc.onload = () => resolve();
+    sc.onerror = () => reject(new Error('The receipt reader could not be loaded — check your connection, or just type the expense in.'));
+    document.head.appendChild(sc);
+  });
+}
+function lastAmount(line){
+  const nums = [...String(line).replace(/,/g, '').matchAll(/(\d+\.\d{2})/g)];
+  return nums.length ? Math.round(parseFloat(nums[nums.length - 1][1]) * 100) : null;
+}
+function receiptParse(text){
+  const lines = String(text || '').split(/\n/).map(l => l.trim()).filter(Boolean);
+  const out = { date: '', vendor: '', totalCents: null, taxCents: null };
+  // Total: a TOTAL line that is not a subtotal; else amount/balance due; else the biggest amount anywhere.
+  let totalLine = null;
+  for(const l of lines){ if(/total/i.test(l) && !/sub\s*total/i.test(l)) totalLine = l; }
+  if(totalLine) out.totalCents = lastAmount(totalLine);
+  if(out.totalCents == null){
+    for(const l of lines){ if(/amount due|balance due/i.test(l)) out.totalCents = lastAmount(l); }
+  }
+  if(out.totalCents == null){
+    let max = null;
+    for(const l of lines){ const a = lastAmount(l); if(a != null && (max == null || a > max)) max = a; }
+    out.totalCents = max;
+  }
+  // Tax: lines naming a tax (but not the total line); sum them.
+  let tax = 0, taxFound = false;
+  for(const l of lines){
+    if(/\b(HST|GST|QST|PST|RST|TPS|TVQ|VAT|TAX)\b/i.test(l) && !/total/i.test(l)){
+      const a = lastAmount(l);
+      if(a != null){ tax += a; taxFound = true; }
+    }
+  }
+  if(taxFound) out.taxCents = tax;
+  // Date: ISO first, then numeric (using >12 to tell day from month), then month names.
+  const flat = lines.join(' ');
+  let m = flat.match(/(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})/);
+  if(m) out.date = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  if(!out.date){
+    m = flat.match(/\b(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{4})\b/);
+    if(m){
+      let a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+      let day, mon;
+      if(a > 12){ day = a; mon = b; } else { mon = a; day = b; }
+      if(mon >= 1 && mon <= 12 && day >= 1 && day <= 31) out.date = m[3] + '-' + String(mon).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+    }
+  }
+  if(!out.date){
+    const MON = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
+    m = flat.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/i);
+    if(m) out.date = m[3] + '-' + String(MON[m[1].slice(0, 3).toLowerCase()]).padStart(2, '0') + '-' + m[2].padStart(2, '0');
+    else {
+      m = flat.match(/\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{4})\b/i);
+      if(m) out.date = m[3] + '-' + String(MON[m[2].slice(0, 3).toLowerCase()]).padStart(2, '0') + '-' + m[1].padStart(2, '0');
+    }
+  }
+  // Vendor: the first line with real letters in it (the store name sits on top).
+  for(const l of lines){
+    if((l.match(/[A-Za-z]/g) || []).length >= 3){ out.vendor = l.replace(/\s+/g, ' ').slice(0, 60); break; }
+  }
+  return out;
+}
+async function receiptScan(input){
+  const f = input.files[0];
+  const msg = $('#scanMsg');
+  if(!f) return;
+  SCAN_FILE = f;
+  msg.textContent = 'Reading your receipt… the first read can take a little while.';
+  try{
+    await loadTesseract();
+    const { data } = await Tesseract.recognize(f, 'eng', { logger: mm => { if(mm.status === 'recognizing text') msg.textContent = 'Reading your receipt… ' + Math.round((mm.progress || 0) * 100) + '%'; } });
+    const got = receiptParse(data.text || '');
+    if(got.date) $('#eDate').value = got.date;
+    if(got.vendor) $('#eVendor').value = got.vendor;
+    if(got.totalCents != null){
+      const tax = (got.taxCents != null && got.taxCents < got.totalCents) ? got.taxCents : 0;
+      $('#ePre').value = ((got.totalCents - tax) / 100).toFixed(2);
+      $('#eTax').value = (tax / 100).toFixed(2);
+    }
+    msg.textContent = (got.totalCents != null || got.vendor)
+      ? 'Filled in from your receipt — please check the numbers, then Save. The photo will be attached to this expense.'
+      : 'I could not read that photo clearly — type the details in below; the photo will still be attached when you save.';
+  }catch(err){
+    msg.textContent = (err && err.message) || 'Receipt reading failed — you can still type the expense in; the photo will be attached when you save.';
+  }
 }
 async function receiptUpload(id){
   const f = $('#eReceipt').files[0];
@@ -1688,7 +1783,17 @@ async function expenseSave(id){
   const body = { date: $('#eDate').value, vendor: $('#eVendor').value, category: custom || $('#eCat').value,
     preTaxCents: toCents($('#ePre').value), taxCents: toCents($('#eTax').value), note: $('#eNote').value, customerId: $('#eCustomer').value };
   try{
-    if(id) await apiSend('/api/expenses/'+id,'PUT',body); else await apiSend('/api/expenses','POST',body);
+    if(id){ await apiSend('/api/expenses/'+id,'PUT',body); }
+    else{
+      const r = await apiSend('/api/expenses','POST',body);
+      if(SCAN_FILE && r.expense && r.expense.id){
+        try{
+          const fd = new FormData(); fd.append('file', SCAN_FILE);
+          await fetch('/api/expenses/'+r.expense.id+'/receipt', { method:'POST', body: fd });
+        }catch(e){ /* the expense saved fine; only the photo attach failed */ }
+      }
+      SCAN_FILE = null;
+    }
     closeModal(); renderExpenses();
   }catch(err){ showErr($('#mErr'), err.message); }
 }
