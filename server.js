@@ -1201,6 +1201,11 @@ async function handleApi(req, res, url, user) {
     if (kind === 'tax') return json(res, 200, reports.computeTaxReport(data, range.from, range.to));
     if (kind === 'snapshot') return json(res, 200, reports.computeSnapshot(data, url.searchParams.get('asOf') || today));
     if (kind === 'aged') return json(res, 200, reports.computeAgedReceivables(data));
+    if (kind === 'agedpayables') return json(res, 200, reports.computeAgedPayables(data));
+    if (kind === 'balancesheet') return json(res, 200, reports.computeBalanceSheet(data, range.to || today));
+    if (kind === 'cashflow') return json(res, 200, reports.computeCashFlow(data, range.from, range.to));
+    if (kind === 'incomebycustomer') return json(res, 200, reports.computeIncomeByCustomer(data, range.from, range.to));
+    if (kind === 'purchasesbyvendor') return json(res, 200, reports.computePurchasesByVendor(data, range.from, range.to));
     if (kind === 'statement') {
       const customerId = url.searchParams.get('customerId') || '';
       const mode = url.searchParams.get('mode') === 'activity' ? 'activity' : 'outstanding';
