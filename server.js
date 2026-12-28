@@ -118,10 +118,39 @@ function sessionUser(req) {
   return db.users.find(u => u.id === sess.userId) || null;
 }
 
+/* The raw session record for a request (no expiry cleanup), or null. */
+function sessionRecord(req) {
+  const token = parseCookies(req).vb_session;
+  if (!token) return null;
+  const hash = auth.hashToken(token);
+  const sess = db.sessions.find(x => x.tokenHash === hash);
+  if (!sess || sess.expiresAt < Date.now()) return null;
+  return sess;
+}
+
+/*
+ * Team access (v2.12): a session may be viewing another owner's books after
+ * a workspace switch. Returns { ownerId, role } — role is 'owner' for the
+ * user's own books, otherwise the membership role (admin/editor/viewer).
+ * Falls back to the user's own books when access is gone.
+ */
+function resolveWorkspace(req, user) {
+  const sess = sessionRecord(req);
+  const wanted = (sess && sess.workspaceId) || user.id;
+  if (wanted === user.id) return { ownerId: user.id, role: 'owner' };
+  const m = (db.memberships || []).find(x => x.ownerId === wanted && x.memberUserId === user.id && x.status === 'active');
+  if (!m) return { ownerId: user.id, role: 'owner' };
+  return { ownerId: wanted, role: m.role };
+}
+
+function presentMembership(m) {
+  return { id: m.id, email: m.email, role: m.role, status: m.status, createdAt: m.createdAt };
+}
+
 /* Create a fresh login session for a user; returns the raw token. */
 function createSession(user) {
   const token = auth.randomToken(32);
-  db.sessions.push({ tokenHash: auth.hashToken(token), userId: user.id, expiresAt: Date.now() + SESSION_DAYS * 24 * 3600 * 1000 });
+  db.sessions.push({ tokenHash: auth.hashToken(token), userId: user.id, workspaceId: user.id, expiresAt: Date.now() + SESSION_DAYS * 24 * 3600 * 1000 });
   return token;
 }
 
@@ -519,19 +548,126 @@ async function handleChangePassword(req, res, user) {
 /* ---------------- app API (login required) ---------------- */
 
 async function handleApi(req, res, url, user) {
-  const data = store.userData(user.id);
+  const ws = resolveWorkspace(req, user);
+  const wsId = ws.ownerId;
+  const data = store.userData(wsId);
   const parts = url.pathname.split('/').filter(Boolean); // ['api', resource, id?, sub?]
   const resource = parts[1];
   const id = parts[2];
   const sub = parts[3];
   const method = req.method;
 
+  /* ---- team access: members & workspaces (v2.12) ---- */
+  if (!Array.isArray(db.memberships)) db.memberships = [];
+  if (resource === 'members') {
+    if (method === 'GET' && !id) {
+      if (ws.role !== 'owner' && ws.role !== 'admin') return json(res, 403, { error: 'Only the owner and admins can see the team list.' });
+      const list = db.memberships.filter(m => m.ownerId === wsId).map(presentMembership);
+      return json(res, 200, { members: list, myRole: ws.role });
+    }
+    if (method === 'POST' && id === 'invite') {
+      if (ws.role !== 'owner' && ws.role !== 'admin') return json(res, 403, { error: 'Only the owner and admins can invite team members.' });
+      const body = await readBody(req);
+      const email = cleanStr(body.email, 200).trim().toLowerCase();
+      const role = ['admin', 'editor', 'viewer'].includes(body.role) ? body.role : 'viewer';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: 'Please enter a valid email address.' });
+      if (ws.role === 'admin' && role === 'admin') return json(res, 403, { error: 'Admins can invite editors and viewers. Only the owner can add another admin.' });
+      const ownerUser = db.users.find(u => u.id === wsId);
+      if (ownerUser && ownerUser.email.toLowerCase() === email) return json(res, 400, { error: 'That is the business owner — they already have full access.' });
+      if (db.memberships.some(m => m.ownerId === wsId && m.email === email)) return json(res, 400, { error: 'That person has already been invited to this business.' });
+      const token = auth.randomToken(32);
+      const m = { id: auth.newId(), ownerId: wsId, email, memberUserId: '', role, status: 'invited', tokenHash: auth.hashToken(token), createdAt: new Date().toISOString() };
+      db.memberships.push(m);
+      await store.save();
+      const link = `${APP_URL}/accept-invite?token=${token}`;
+      if (!EMAIL_ENABLED) console.log(`[vaylobooks] DEV MODE invite link for ${email}: ${link}`);
+      const sent = await sendEmail(email, `You are invited to join ${data.business.name || 'a business'} on VayloBooks`,
+        `<p>Hello,</p>` +
+        `<p>${esc(data.business.name || 'A business')} uses VayloBooks for its books, and you have been invited to help as <strong>${esc(role)}</strong>.</p>` +
+        `<p><a href="${link}">Accept the invitation</a> — sign in (or create your free account) with this email address, and the business will be added to your account.</p>` +
+        `<p>If you were not expecting this, you can ignore this email.</p>`);
+      return json(res, 201, { ok: true, emailed: sent, devMode: !EMAIL_ENABLED, member: presentMembership(m) });
+    }
+    if (method === 'POST' && id === 'accept') {
+      const body = await readBody(req);
+      let m = null;
+      if (body.token) m = db.memberships.find(x => x.tokenHash && x.tokenHash === auth.hashToken(String(body.token)) && x.status === 'invited');
+      else if (body.membershipId) m = db.memberships.find(x => x.id === body.membershipId && x.status === 'invited');
+      if (!m) return json(res, 404, { error: 'That invitation could not be found — it may already have been accepted.' });
+      if (m.email !== user.email.toLowerCase()) return json(res, 403, { error: 'This invitation was sent to a different email address. Sign in with the invited email to accept it.' });
+      m.memberUserId = user.id;
+      m.status = 'active';
+      m.tokenHash = '';
+      const sess = sessionRecord(req);
+      if (sess) sess.workspaceId = m.ownerId;
+      await store.save();
+      const ownerData = store.userData(m.ownerId);
+      return json(res, 200, { ok: true, businessName: ownerData.business.name || '', role: m.role });
+    }
+    if (method === 'PUT' && id) {
+      if (ws.role !== 'owner') return json(res, 403, { error: 'Only the owner can change team roles.' });
+      const body = await readBody(req);
+      const m = db.memberships.find(x => x.id === id && x.ownerId === wsId);
+      if (!m) return json(res, 404, { error: 'Team member not found.' });
+      if (['admin', 'editor', 'viewer'].includes(body.role)) m.role = body.role;
+      await store.save();
+      return json(res, 200, { member: presentMembership(m) });
+    }
+    if (method === 'DELETE' && id) {
+      const m = db.memberships.find(x => x.id === id && x.ownerId === wsId);
+      if (!m) return json(res, 404, { error: 'Team member not found.' });
+      if (ws.role !== 'owner' && ws.role !== 'admin') return json(res, 403, { error: 'Only the owner and admins can remove team members.' });
+      if (ws.role === 'admin' && m.role === 'admin') return json(res, 403, { error: 'Admins cannot remove other admins.' });
+      if (m.memberUserId && m.memberUserId === user.id) return json(res, 400, { error: 'You cannot remove yourself. The owner can remove you.' });
+      db.memberships = db.memberships.filter(x => x.id !== id);
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+    return json(res, 404, { error: 'Not found.' });
+  }
+  if (resource === 'workspaces') {
+    if (method === 'GET' && !id) {
+      const list = [{ ownerId: user.id, businessName: store.userData(user.id).business.name || 'My business', role: 'owner', status: 'active', active: wsId === user.id }];
+      for (const m of db.memberships) {
+        if (m.memberUserId === user.id && m.status === 'active') {
+          list.push({ ownerId: m.ownerId, businessName: store.userData(m.ownerId).business.name || 'Shared business', role: m.role, status: 'active', active: wsId === m.ownerId });
+        } else if (m.status === 'invited' && m.email === user.email.toLowerCase()) {
+          list.push({ ownerId: m.ownerId, businessName: store.userData(m.ownerId).business.name || 'Shared business', role: m.role, status: 'invited', membershipId: m.id, active: false });
+        }
+      }
+      return json(res, 200, { workspaces: list, activeOwnerId: wsId, myRole: ws.role });
+    }
+    if (method === 'POST' && id === 'switch') {
+      const body = await readBody(req);
+      const target = String(body.ownerId || '');
+      if (target !== user.id) {
+        const m = db.memberships.find(x => x.ownerId === target && x.memberUserId === user.id && x.status === 'active');
+        if (!m) return json(res, 403, { error: 'You do not have access to that business.' });
+      }
+      const sess = sessionRecord(req);
+      if (sess) sess.workspaceId = target;
+      await store.save();
+      return json(res, 200, { ok: true });
+    }
+    return json(res, 404, { error: 'Not found.' });
+  }
+
+  /* Role gates for the shared books: viewers are read-only; editors cannot
+     change business settings (the business resource covers the profile,
+     logo and reminder settings). */
+  if (ws.role === 'viewer' && method !== 'GET') {
+    return json(res, 403, { error: 'You have view-only access to this business, so nothing can be changed.' });
+  }
+  if (ws.role === 'editor' && method !== 'GET' && resource === 'business') {
+    return json(res, 403, { error: 'Editors cannot change business settings.' });
+  }
+
   /* ---- business profile ---- */
   if (resource === 'business') {
     if (id === 'logo') {
       if (method === 'GET') {
         if (!data.business.logoFile) return json(res, 404, { error: 'No logo uploaded.' });
-        return serveUpload(res, user.id, data.business.logoFile, data.business.logoMime, 'logo');
+        return serveUpload(res, wsId, data.business.logoFile, data.business.logoMime, 'logo');
       }
       if (method === 'POST') {
         const up = await readMultipart(req, 2 * 1024 * 1024);
@@ -539,16 +675,16 @@ async function handleApi(req, res, url, user) {
         const ext = IMAGE_EXT[String(up.file.contentType || '').toLowerCase()];
         if (!ext) return json(res, 400, { error: 'Logo must be a PNG, JPG, GIF or WebP image.' });
         if (up.file.data.length > 2 * 1024 * 1024) return json(res, 400, { error: 'Logo must be 2 MB or smaller.' });
-        deleteUpload(user.id, data.business.logoFile);
+        deleteUpload(wsId, data.business.logoFile);
         const filename = 'logo.' + ext;
-        fs.writeFileSync(path.join(userUploadDir(user.id), filename), up.file.data);
+        fs.writeFileSync(path.join(userUploadDir(wsId), filename), up.file.data);
         data.business.logoFile = filename;
         data.business.logoMime = up.file.contentType;
         await store.save();
         return json(res, 200, { business: data.business });
       }
       if (method === 'DELETE') {
-        deleteUpload(user.id, data.business.logoFile);
+        deleteUpload(wsId, data.business.logoFile);
         data.business.logoFile = '';
         data.business.logoMime = '';
         await store.save();
@@ -791,7 +927,7 @@ async function handleApi(req, res, url, user) {
       if (inv.storedStatus === 'draft') return json(res, 400, { error: 'Send the invoice first, then you can remind about it.' });
       const cc = tax.computeInvoice(inv, tax.todayString());
       if (cc.balanceCents <= 0) return json(res, 400, { error: 'This invoice is already fully paid.' });
-      const rr = await sendInvoiceReminder(user, data, inv, 'manual');
+      const rr = await sendInvoiceReminder(wsId, data, inv, 'manual');
       if (!rr.ok) return json(res, 400, { error: rr.error });
       return json(res, 200, { ok: true, emailed: rr.emailed, devMode: !EMAIL_ENABLED, invoice: presentInvoice(data, inv) });
     }
@@ -806,9 +942,9 @@ async function handleApi(req, res, url, user) {
       const token = auth.randomToken(32);
       if (!Array.isArray(db.invoiceViewTokens)) db.invoiceViewTokens = [];
       // One live link per invoice: re-emailing replaces the old link.
-      db.invoiceViewTokens = db.invoiceViewTokens.filter(t => !(t.userId === user.id && t.invoiceId === inv.id));
+      db.invoiceViewTokens = db.invoiceViewTokens.filter(t => !(t.userId === wsId && t.invoiceId === inv.id));
       db.invoiceViewTokens.push({
-        tokenHash: auth.hashToken(token), userId: user.id, invoiceId: inv.id,
+        tokenHash: auth.hashToken(token), userId: wsId, invoiceId: inv.id,
         expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
       });
       if (inv.storedStatus === 'draft') inv.storedStatus = 'sent';
@@ -1005,7 +1141,7 @@ async function handleApi(req, res, url, user) {
     if (sub === 'receipt') {
       if (method === 'GET') {
         if (!exp.receipt || !exp.receipt.file) return json(res, 404, { error: 'No receipt attached.' });
-        return serveUpload(res, user.id, exp.receipt.file, exp.receipt.mime, exp.receipt.name || 'receipt');
+        return serveUpload(res, wsId, exp.receipt.file, exp.receipt.mime, exp.receipt.name || 'receipt');
       }
       if (method === 'POST') {
         const up = await readMultipart(req, 10 * 1024 * 1024);
@@ -1013,15 +1149,15 @@ async function handleApi(req, res, url, user) {
         const ext = RECEIPT_EXT[String(up.file.contentType || '').toLowerCase()];
         if (!ext) return json(res, 400, { error: 'Receipt must be an image (PNG, JPG, GIF, WebP) or a PDF.' });
         if (up.file.data.length > 10 * 1024 * 1024) return json(res, 400, { error: 'Receipt must be 10 MB or smaller.' });
-        if (exp.receipt && exp.receipt.file) deleteUpload(user.id, exp.receipt.file);
+        if (exp.receipt && exp.receipt.file) deleteUpload(wsId, exp.receipt.file);
         const filename = `receipt-${exp.id}.${ext}`;
-        fs.writeFileSync(path.join(userUploadDir(user.id), filename), up.file.data);
+        fs.writeFileSync(path.join(userUploadDir(wsId), filename), up.file.data);
         exp.receipt = { file: filename, name: cleanStr(up.file.filename, 200), mime: up.file.contentType, size: up.file.data.length };
         await store.save();
         return json(res, 200, { expense: exp });
       }
       if (method === 'DELETE') {
-        if (exp.receipt && exp.receipt.file) deleteUpload(user.id, exp.receipt.file);
+        if (exp.receipt && exp.receipt.file) deleteUpload(wsId, exp.receipt.file);
         exp.receipt = null;
         await store.save();
         return json(res, 200, { expense: exp });
@@ -1040,7 +1176,7 @@ async function handleApi(req, res, url, user) {
       return json(res, 200, { expense: exp });
     }
     if (method === 'DELETE') {
-      if (exp.receipt && exp.receipt.file) deleteUpload(user.id, exp.receipt.file);
+      if (exp.receipt && exp.receipt.file) deleteUpload(wsId, exp.receipt.file);
       data.expenses = data.expenses.filter(e => e.id !== id);
       await store.save();
       return json(res, 200, { ok: true });
@@ -1460,7 +1596,7 @@ const server = http.createServer(async (req, res) => {
     if (printMatch && req.method === 'GET') {
       const user = sessionUser(req);
       if (!user) { res.writeHead(302, { Location: '/' }); return res.end(); }
-      const data = store.userData(user.id);
+      const data = store.userData(resolveWorkspace(req, user).ownerId);
       const inv = data.invoices.find(i => i.id === printMatch[1]);
       if (!inv) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Invoice not found'); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -1471,7 +1607,7 @@ const server = http.createServer(async (req, res) => {
     if (estPrintMatch && req.method === 'GET') {
       const user = sessionUser(req);
       if (!user) { res.writeHead(302, { Location: '/' }); return res.end(); }
-      const data = store.userData(user.id);
+      const data = store.userData(resolveWorkspace(req, user).ownerId);
       const est = data.estimates.find(e => e.id === estPrintMatch[1]);
       if (!est) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Estimate not found'); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -1508,7 +1644,7 @@ const server = http.createServer(async (req, res) => {
     if (stmtMatch && req.method === 'GET') {
       const user = sessionUser(req);
       if (!user) { res.writeHead(302, { Location: '/' }); return res.end(); }
-      const data = store.userData(user.id);
+      const data = store.userData(resolveWorkspace(req, user).ownerId);
       const cust = data.customers.find(c => c.id === stmtMatch[1]);
       if (!cust) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Customer not found'); }
       const mode = url.searchParams.get('mode') === 'activity' ? 'activity' : 'outstanding';
@@ -1548,15 +1684,15 @@ const server = http.createServer(async (req, res) => {
 
 /* ---------------- payment reminders (v2.10) ---------------- */
 
-async function sendInvoiceReminder(user, data, inv, via) {
+async function sendInvoiceReminder(ownerId, data, inv, via) {
   const customer = data.customers.find(c => c.id === inv.customerId) || {};
   const to = String(customer.email || '').trim();
   if (!to) return { ok: false, error: 'This customer has no email address on file. Add one under Customers first.' };
   const token = auth.randomToken(32);
   if (!Array.isArray(db.invoiceViewTokens)) db.invoiceViewTokens = [];
-  db.invoiceViewTokens = db.invoiceViewTokens.filter(t => !(t.userId === user.id && t.invoiceId === inv.id));
+  db.invoiceViewTokens = db.invoiceViewTokens.filter(t => !(t.userId === ownerId && t.invoiceId === inv.id));
   db.invoiceViewTokens.push({
-    tokenHash: auth.hashToken(token), userId: user.id, invoiceId: inv.id,
+    tokenHash: auth.hashToken(token), userId: ownerId, invoiceId: inv.id,
     expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
   });
   const link = `${APP_URL}/invoice-view/${token}`;
@@ -1588,7 +1724,7 @@ async function runAutoReminders() {
     for (const due of reminders.remindersDue(data, tax.todayString())) {
       const inv = data.invoices.find(i => i.id === due.invoiceId);
       if (!inv) continue;
-      const r = await sendInvoiceReminder(user, data, inv, 'auto');
+      const r = await sendInvoiceReminder(uid, data, inv, 'auto');
       if (r.ok) sentCount++;
     }
   }
