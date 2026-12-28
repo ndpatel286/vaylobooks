@@ -232,6 +232,7 @@
     <button data-view="incomes">Income</button>
     <button data-view="products">Products</button>
     <button data-view="reports">Reports</button>
+    <button data-view="accounts">Accounts</button>
     <button data-view="settings">Settings</button>
     <button onclick="window.print()" title="Print the current page">🖨 Print</button>
     <button id="logoutBtn">Log out</button>
@@ -728,7 +729,7 @@ function go(view){
   return ({dashboard: renderDashboard, invoices: renderInvoices, estimates: renderEstimates,
     recurring: renderRecurring, customers: renderCustomers, bills: renderBills,
     vendors: renderVendors, expenses: renderExpenses, incomes: renderIncomes,
-    products: renderProducts, reports: renderReports,
+    products: renderProducts, reports: renderReports, accounts: renderAccounts,
     settings: renderSettings}[view] || renderDashboard)();
 }
 $$('#appNav button[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
@@ -1857,6 +1858,49 @@ function hbarRows(rows, nameOf, centsOf, alt){
     '<div class="hbar'+(alt?' alt':'')+'"><span class="hn">'+esc(nameOf(r))+'</span>' +
     '<span class="ht"><span class="hf" style="width:'+Math.max(2, Math.round(centsOf(r)/max*100))+'%"></span></span>' +
     '<span class="hv">'+fmt(centsOf(r))+'</span></div>').join('');
+}
+
+/* ---------------- accounts & reconciliation ---------------- */
+async function renderAccounts(){
+  const r = await apiGet('/api/accounts');
+  const chart = r.chart, rec = r.reconciliation;
+  const typeOrder = ['Asset', 'Liability', 'Equity', 'Income', 'Expense'];
+  const typeTitle = { Asset: 'Assets — what the business has', Liability: 'Liabilities — what the business owes', Equity: 'Equity', Income: 'Income', Expense: 'Expenses' };
+  let chartRows = '';
+  for(const t of typeOrder){
+    const rows = chart.accounts.filter(a => a.type === t);
+    if(!rows.length) continue;
+    chartRows += '<tr><td colspan="3" style="background:#f4f6fa"><strong>'+typeTitle[t]+'</strong></td></tr>' +
+      rows.map(a => '<tr><td class="muted" style="width:70px">'+esc(a.code)+'</td><td>'+esc(a.name)+'</td><td class="right">'+fmt(a.balanceCents)+'</td></tr>').join('') +
+      '<tr><td></td><td><strong>Total '+esc(t.toLowerCase())+'</strong></td><td class="right"><strong>'+fmt(chart.totals[t])+'</strong></td></tr>';
+  }
+  const moveRows = rec.movements.slice(0, 80).map(m =>
+    '<tr><td>'+esc(m.date)+'</td><td>'+esc(m.label)+'</td>' +
+    '<td class="right">'+(m.amountCents < 0 ? '− ' + fmt(-m.amountCents) : fmt(m.amountCents))+'</td>' +
+    '<td class="right"><input type="checkbox" style="width:auto" '+(m.reconciled ? 'checked ' : '') +
+    'onchange="reconToggle(this,\''+m.kind+'\',\''+m.id+'\',\''+m.paymentId+'\')" aria-label="Reconciled"></td></tr>').join('');
+  $('#viewRoot').innerHTML = head('Accounts') +
+    '<div class="card"><h2>Chart of accounts</h2>' +
+    '<p class="small muted">Every account in your books, with its balance as of '+esc(chart.asOf)+'. Built from the same figures as your balance sheet, so Assets = Liabilities + Equity.</p>' +
+    '<table class="list"><tr><th>Code</th><th>Account</th><th class="right">Balance</th></tr>'+chartRows+'</table>' +
+    '<p class="small muted">Income − Expenses = net profit of <strong>'+fmt(chart.netProfitCents)+'</strong> (all time).</p></div>' +
+    '<div class="card"><h2>Reconcile with your bank statement</h2>' +
+    '<p class="small muted">Tick each line when you see it on your real bank statement. When everything is ticked, your books and your bank agree.</p>' +
+    '<div class="statgrid" style="margin:0 0 10px">' +
+    '<div class="stat"><div class="k">Bank balance in your books</div><div class="v">'+fmt(rec.bankCents)+'</div></div>' +
+    '<div class="stat"><div class="k">Reconciled so far</div><div class="v">'+fmt(rec.reconciledCents)+'</div><div class="s">'+rec.reconciledCount+' of '+rec.count+' lines ticked</div></div>' +
+    '<div class="stat"><div class="k">Still to reconcile</div><div class="v">'+fmt(rec.unreconciledCents)+'</div></div>' +
+    '</div>' +
+    (moveRows ? '<table class="list"><tr><th>Date</th><th>What</th><th class="right">Amount</th><th class="right">On statement ✓</th></tr>'+moveRows+'</table>'
+              : '<p class="muted">No money movements yet — record a payment or an expense and it will appear here.</p>') +
+    (rec.movements.length > 80 ? '<p class="small muted">Showing the newest 80 movements.</p>' : '') +
+    '</div>';
+}
+async function reconToggle(box, kind, id, paymentId){
+  try{
+    await apiSend('/api/reconcile', 'POST', { kind, id, paymentId, reconciled: box.checked });
+    renderAccounts();
+  }catch(err){ alert(err.message); box.checked = !box.checked; }
 }
 
 /* ---------------- reports ---------------- */
