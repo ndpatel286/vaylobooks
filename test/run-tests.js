@@ -814,7 +814,8 @@ async function smoke() {
         'Railway cloud servers in the US East region', 'scrypt hash', 'Last updated December 2026', '#F97316',
         'Invoicing &amp; bookkeeping — with Canadian tax handled for you', 'id="authBtns"', 'Create free account',
         'How it works', 'Free — forever', 'Frequently asked questions', 'Is VayloBooks really free?',
-        'What should a Canadian invoice include?', 'FAQPage', 'Your first invoice is about two minutes away']) {
+        'What should a Canadian invoice include?', 'FAQPage', 'Your first invoice is about two minutes away',
+        'Built for the way you work', 'Good for sole proprietors, freelancers and new businesses', 'Cash-flow outlook']) {
         assert.ok(r.text.includes(s), 'landing page should contain: ' + s);
       }
     });
@@ -884,6 +885,45 @@ async function smoke() {
       assert.ok(!exps.data.expenses.some(x => x.vendor === 'Skip me'), 'skipped row was not saved');
       const incs = await req('GET', '/api/incomes');
       assert.ok(incs.data.incomes.some(x => x.source === 'Refund' && x.preTaxCents === 2500), 'confirmed income exists');
+    });
+
+    await checkAsync('HTTP v5: import preview matches an open invoice balance; confirm records the payment, not income', async () => {
+      const cust = await req('POST', '/api/customers', { name: 'Match Customer', email: 'match@example.com' });
+      assert.strictEqual(cust.status, 201);
+      const inv = await req('POST', '/api/invoices', {
+        customerId: cust.data.customer.id, issueDate: TODAY, dueDate: '2999-01-01', storedStatus: 'sent',
+        lines: [{ description: 'Match work', qty: 1, unitPriceCents: 20000, taxComponents: [] }],
+      });
+      assert.strictEqual(inv.status, 201);
+      const total = inv.data.invoice.computed.totalCents;
+      assert.strictEqual(total, 20000);
+      const csv = 'Date,Description,Amount\n' + TODAY + ',Payment received,' + (total / 100).toFixed(2) + '\n';
+      const p = await req('POST', '/api/import/preview', { csv });
+      assert.strictEqual(p.status, 200);
+      assert.ok(p.data.rows[0].match, 'row matched to the open invoice');
+      assert.strictEqual(p.data.rows[0].match.kind, 'invoice');
+      assert.strictEqual(p.data.rows[0].match.id, inv.data.invoice.id);
+      const incomesBefore = (await req('GET', '/api/incomes')).data.incomes.length;
+      const r = await req('POST', '/api/import/confirm', { rows: [
+        { type: 'income', date: TODAY, description: 'Payment received', amountCents: total, taxCents: 0, payMatch: p.data.rows[0].match },
+      ] });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.data.matched, 1);
+      assert.strictEqual(r.data.incomes, 0);
+      const after = await req('GET', '/api/invoices/' + inv.data.invoice.id);
+      assert.strictEqual(after.data.invoice.computed.status, 'paid');
+      assert.strictEqual(after.data.invoice.payments.length, 1);
+      assert.strictEqual(after.data.invoice.payments[0].method, 'Bank import');
+      assert.strictEqual((await req('GET', '/api/incomes')).data.incomes.length, incomesBefore, 'no double-counted income');
+    });
+
+    await checkAsync('HTTP v5: dashboard carries a consistent cash-flow outlook', async () => {
+      const d = await req('GET', '/api/dashboard');
+      assert.strictEqual(d.status, 200);
+      const cf = d.data.cashflow;
+      assert.ok(cf, 'cashflow present');
+      assert.strictEqual(cf.days, 30);
+      assert.strictEqual(cf.netCents, (cf.inCents + cf.overdueInCents) - (cf.outCents + cf.overdueOutCents));
     });
 
     await checkAsync('HTTP v4: emailing a draft invoice marks it Sent; the view link is public, wrong tokens 404', async () => {
