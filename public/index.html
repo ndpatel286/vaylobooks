@@ -190,6 +190,18 @@
     .statgrid{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
   }
 </style>
+<style>
+@media print{
+  header.topbar,.demobar,.modal{display:none!important}
+  body{background:#fff!important}
+  main{max-width:none!important;padding:0!important}
+  #app .btn,#app button{display:none!important}
+  #app input,#app select,#app textarea{border:none!important;background:transparent!important;appearance:none;-webkit-appearance:none}
+  .card{box-shadow:none!important;break-inside:avoid}
+  table.list tr{break-inside:avoid}
+  a{color:#000!important;text-decoration:none!important}
+}
+</style>
 </head>
 <body>
 
@@ -213,6 +225,7 @@
     <button data-view="products">Products</button>
     <button data-view="reports">Reports</button>
     <button data-view="settings">Settings</button>
+    <button onclick="window.print()" title="Print the current page">🖨 Print</button>
     <button id="logoutBtn">Log out</button>
   </nav>
 </header>
@@ -1231,6 +1244,7 @@ async function estimateOpen(id){
     '<tr><td colspan="3"><strong>Total</strong></td><td class="right"><strong>'+fmt(c.totalCents)+'</strong></td></tr></table>' +
     (e.notes ? '<p><strong>Notes:</strong> '+esc(e.notes)+'</p>' : '') +
     '<div class="row" style="margin-top:20px">' +
+      '<a class="btn secondary" target="_blank" href="/estimate/'+e.id+'/print">Print / PDF</a>' +
       (e.storedStatus!=='converted' ? '<button class="btn" onclick="estimateConvert(\''+e.id+'\')">Convert to invoice</button>' : '') +
       (e.storedStatus!=='converted' ? '<button class="btn secondary" onclick="estimateForm(\''+e.id+'\')">Edit</button>' : '<span class="small muted" style="align-self:center">Converted to a draft invoice.</span>') +
       '<button class="btn danger" onclick="estimateDelete(\''+e.id+'\')">Delete</button>' +
