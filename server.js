@@ -1236,8 +1236,9 @@ function renderPrintPage(data, inv, opts) {
   // /api/business/logo route, so it passes a token-scoped logo URL.
   const logoUrl = (opts && opts.logoUrl) || '/api/business/logo';
   const accent = /^#[0-9a-fA-F]{6}$/.test(b.accentColor || '') ? b.accentColor : '#F97316';
-  const c = tax.computeInvoice(inv, tax.todayString());
-  const presented = presentInvoice(data, inv);
+  const isEst = !!(opts && opts.docType === 'estimate');
+  const c = isEst ? tax.computeEstimate(inv, tax.todayString()) : tax.computeInvoice(inv, tax.todayString());
+  const presented = isEst ? presentEstimate(data, inv) : presentInvoice(data, inv);
   const customer = data.customers.find(x => x.id === inv.customerId) || {};
   const linesHtml = c.lines.map(l => {
     const taxLabel = (l.taxes && l.taxes.length)
@@ -1250,7 +1251,7 @@ function renderPrintPage(data, inv, opts) {
   const payHtml = (inv.payments || []).map(p =>
     `<tr><td>${esc(p.date)}</td><td>${esc(p.method)}</td><td class="r">${money(p.amountCents)}</td></tr>`).join('');
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Invoice ${esc(inv.number)} — ${esc(b.name || 'VayloBooks')}</title>
+<html lang="en"><head><meta charset="utf-8"><title>${isEst ? 'Estimate' : 'Invoice'} ${esc(inv.number)} — ${esc(b.name || 'VayloBooks')}</title>
 <style>
   body{font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#14213a;margin:40px;font-size:14px}
   h1{font-size:26px;margin:0;color:#0A1B3D} h2{font-size:15px;color:#0A1B3D;margin:22px 0 6px}
@@ -1272,12 +1273,12 @@ function renderPrintPage(data, inv, opts) {
     ${b.taxNumber ? `<div class="muted">GST/HST #: ${esc(b.taxNumber)}</div>` : ''}
   </div>
   <div style="text-align:right">
-    <h1>Invoice ${esc(inv.number)}</h1>
+    <h1>${isEst ? 'Estimate' : 'Invoice'} ${esc(inv.number)}</h1>
     <div><span class="status">${esc(presented.computed.status)}</span></div>
-    <div class="muted" style="margin-top:6px">Issued: ${esc(inv.issueDate)}<br>Due: ${esc(inv.dueDate || '—')}${inv.poNumber ? `<br>P.O. #: ${esc(inv.poNumber)}` : ''}</div>
+    <div class="muted" style="margin-top:6px">Issued: ${esc(inv.issueDate)}<br>${isEst ? `Valid until: ${esc(inv.validUntil || '—')}` : `Due: ${esc(inv.dueDate || '—')}`}${inv.poNumber ? `<br>P.O. #: ${esc(inv.poNumber)}` : ''}</div>
   </div>
 </div>
-<h2>Bill to</h2>
+<h2>${isEst ? 'Prepared for' : 'Bill to'}</h2>
 <div><strong>${esc(presented.customerName || customer.name || '')}</strong>
 ${customer.address ? `<br><span class="muted">${esc(customer.address).replace(/\n/g, '<br>')}</span>` : ''}
 ${customer.email ? `<br><span class="muted">${esc(customer.email)}</span>` : ''}</div>
@@ -1290,8 +1291,8 @@ ${customer.email ? `<br><span class="muted">${esc(customer.email)}</span>` : ''}
     <tr><td></td><td colspan="3">Subtotal after discount</td><td class="r">${money(c.discountedSubtotalCents)}</td></tr>` : ''}
     ${taxHtml}
     <tr class="grand"><td></td><td colspan="3">Total (CAD)</td><td class="r">${money(c.totalCents)}</td></tr>
-    <tr><td></td><td colspan="3">Payments received</td><td class="r">${money(c.paidCents)}</td></tr>
-    <tr class="grand"><td></td><td colspan="3">Balance due</td><td class="r">${money(c.balanceCents)}</td></tr>
+    ${isEst ? '' : `<tr><td></td><td colspan="3">Payments received</td><td class="r">${money(c.paidCents)}</td></tr>
+    <tr class="grand"><td></td><td colspan="3">Balance due</td><td class="r">${money(c.balanceCents)}</td></tr>`}
   </tbody>
 </table>
 ${inv.notes ? `<h2>Notes</h2><div>${esc(inv.notes).replace(/\n/g, '<br>')}</div>` : ''}
@@ -1415,6 +1416,17 @@ const server = http.createServer(async (req, res) => {
       if (!inv) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Invoice not found'); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(renderPrintPage(data, inv));
+    }
+
+    const estPrintMatch = url.pathname.match(/^\/estimate\/([0-9a-fA-F-]{36})\/print$/);
+    if (estPrintMatch && req.method === 'GET') {
+      const user = sessionUser(req);
+      if (!user) { res.writeHead(302, { Location: '/' }); return res.end(); }
+      const data = store.userData(user.id);
+      const est = data.estimates.find(e => e.id === estPrintMatch[1]);
+      if (!est) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Estimate not found'); }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(renderPrintPage(data, est, { docType: 'estimate' }));
     }
 
     /*
