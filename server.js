@@ -10,6 +10,7 @@ const path = require('path');
 const { Store } = require('./lib/store');
 const auth = require('./lib/auth');
 const demo = require('./lib/demo');
+const reminders = require('./lib/reminders');
 const tax = require('./lib/tax');
 const reports = require('./lib/reports');
 const recurring = require('./lib/recurring');
@@ -573,6 +574,13 @@ async function handleApi(req, res, url, user) {
       if (Number.isFinite(estNum) && estNum > 0) b.nextEstimateNumber = estNum;
       const accent = cleanStr(body.accentColor, 20);
       if (/^#[0-9a-fA-F]{6}$/.test(accent)) b.accentColor = accent;
+      if (body.reminders && typeof body.reminders === 'object') {
+        const iv = parseInt(body.reminders.intervalDays, 10);
+        b.reminders = {
+          enabled: body.reminders.enabled === true,
+          intervalDays: Number.isFinite(iv) ? Math.min(30, Math.max(1, iv)) : 7,
+        };
+      }
       b.currency = 'CAD';
       await store.save();
       return json(res, 200, { business: b });
@@ -773,6 +781,18 @@ async function handleApi(req, res, url, user) {
       inv.payments = (inv.payments || []).filter(p => p.id !== paymentId);
       await store.save();
       return json(res, 200, { invoice: presentInvoice(data, inv) });
+    }
+    if (method === 'POST' && sub === 'remind') {
+      // Manual payment reminder (v2.10): same secure view link as emailing
+      // the invoice, with reminder wording, and the send is logged on the
+      // invoice so the automatic pass does not pile on.
+      if (inv.storedStatus === 'cancelled') return json(res, 400, { error: 'A cancelled invoice cannot be reminded.' });
+      if (inv.storedStatus === 'draft') return json(res, 400, { error: 'Send the invoice first, then you can remind about it.' });
+      const cc = tax.computeInvoice(inv, tax.todayString());
+      if (cc.balanceCents <= 0) return json(res, 400, { error: 'This invoice is already fully paid.' });
+      const rr = await sendInvoiceReminder(user, data, inv, 'manual');
+      if (!rr.ok) return json(res, 400, { error: rr.error });
+      return json(res, 200, { ok: true, emailed: rr.emailed, devMode: !EMAIL_ENABLED, invoice: presentInvoice(data, inv) });
     }
     if (method === 'POST' && sub === 'email') {
       // Email the invoice to the customer (v4): they get a read-only
@@ -1502,6 +1522,56 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/* ---------------- payment reminders (v2.10) ---------------- */
+
+async function sendInvoiceReminder(user, data, inv, via) {
+  const customer = data.customers.find(c => c.id === inv.customerId) || {};
+  const to = String(customer.email || '').trim();
+  if (!to) return { ok: false, error: 'This customer has no email address on file. Add one under Customers first.' };
+  const token = auth.randomToken(32);
+  if (!Array.isArray(db.invoiceViewTokens)) db.invoiceViewTokens = [];
+  db.invoiceViewTokens = db.invoiceViewTokens.filter(t => !(t.userId === user.id && t.invoiceId === inv.id));
+  db.invoiceViewTokens.push({
+    tokenHash: auth.hashToken(token), userId: user.id, invoiceId: inv.id,
+    expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+  });
+  const link = `${APP_URL}/invoice-view/${token}`;
+  if (!EMAIL_ENABLED) console.log(`[vaylobooks] DEV MODE reminder link for ${to}: ${link}`);
+  const today = tax.todayString();
+  const c = tax.computeInvoice(inv, today);
+  const days = inv.dueDate ? tax.diffDays(inv.dueDate, today) : 0;
+  const when = days > 0
+    ? `was due on ${esc(inv.dueDate)} (${days} day${days === 1 ? '' : 's'} ago)`
+    : `is due on ${esc(inv.dueDate || '')}`;
+  const sent = await sendEmail(to, `Payment reminder: invoice ${inv.number} from ${data.business.name || 'VayloBooks'}`,
+    `<p>Hello ${esc(customer.name || 'there')},</p>` +
+    `<p>A friendly reminder that invoice <strong>${esc(inv.number)}</strong> for <strong>${money(c.totalCents)}</strong> ${when}, with a balance of <strong>${money(c.balanceCents)}</strong> still to pay.</p>` +
+    `<p><a href="${link}">View your invoice</a> — this secure link works for 30 days and does not need a password.</p>` +
+    `<p>If you have already paid, thank you — please ignore this note.</p>` +
+    `<p>Thank you${data.business.name ? `,<br>${esc(data.business.name)}` : ''}.</p>`);
+  if (!Array.isArray(inv.reminders)) inv.reminders = [];
+  inv.reminders.push({ date: today, via, delivered: !!sent });
+  await store.save();
+  return { ok: true, emailed: sent };
+}
+
+async function runAutoReminders() {
+  let sentCount = 0;
+  for (const uid of Object.keys(db.data)) {
+    const user = db.users.find(u => u.id === uid);
+    if (!user) continue;
+    const data = store.userData(uid);
+    for (const due of reminders.remindersDue(data, tax.todayString())) {
+      const inv = data.invoices.find(i => i.id === due.invoiceId);
+      if (!inv) continue;
+      const r = await sendInvoiceReminder(user, data, inv, 'auto');
+      if (r.ok) sentCount++;
+    }
+  }
+  if (sentCount) console.log(`[vaylobooks] Sent ${sentCount} automatic payment reminder(s).`);
+  return sentCount;
+}
+
 /* Recurring generation pass on server start (and again on each dashboard load). */
 try {
   let generated = 0;
@@ -1514,6 +1584,16 @@ try {
   }
 } catch (e) {
   console.error('[vaylobooks] Recurring pass failed:', e.message);
+}
+
+/* Payment reminders: one pass on start, then every 6 hours. Only businesses
+   that switched reminders on in Settings ever get sends. */
+if (!process.env.VAYLO_DISABLE_SCHEDULER) {
+  runAutoReminders().catch(e => console.error('[vaylobooks] Reminder pass failed:', e.message));
+  const reminderTimer = setInterval(() => {
+    runAutoReminders().catch(e => console.error('[vaylobooks] Reminder pass failed:', e.message));
+  }, 6 * 3600 * 1000);
+  if (reminderTimer.unref) reminderTimer.unref();
 }
 
 server.listen(PORT, () => {
