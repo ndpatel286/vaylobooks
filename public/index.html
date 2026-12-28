@@ -169,6 +169,7 @@
   .dupflag{display:block;color:var(--amber);font-weight:700;font-size:12px;margin-top:4px}
   .matchflag{display:block;color:var(--green);font-weight:700;font-size:12px;margin-top:6px}
   .matchflag input{width:auto;margin-right:4px}
+  .suggflag{display:block;color:var(--navy);font-weight:700;font-size:12px;margin-top:4px}
   .taxrate{max-width:96px}
   /* v4: ~880px pass — the header wraps instead of clipping, paired form
      fields wrap to a comfortable width instead of squeezing/overlapping,
@@ -1543,11 +1544,12 @@ function importPreviewHtml(r){
       '<td><input type="date" class="imp-date" value="'+esc(row.date)+'"></td>' +
       '<td><input class="imp-desc" value="'+esc(row.description)+'">' +
         (row.duplicate ? '<div class="dupflag">⚠ Possible duplicate — a similar entry already exists for this date and amount.</div>' : '') +
-        (row.match ? '<label class="matchflag"><input type="checkbox" class="imp-match" data-kind="'+row.match.kind+'" data-id="'+row.match.id+'" checked> ✓ This looks like the payment for '+esc(row.match.label)+' — record it as that payment, not as '+(row.match.kind==='invoice'?'income':'an expense')+'.</label>' : '') + '</td>' +
+        (row.match ? '<label class="matchflag"><input type="checkbox" class="imp-match" data-kind="'+row.match.kind+'" data-id="'+row.match.id+'" checked> ✓ '+(row.match.partial ? 'This looks like a part payment for '+esc(row.match.label)+' — record it as a payment toward it' : 'This looks like the payment for '+esc(row.match.label)+' — record it as that payment')+', not as '+(row.match.kind==='invoice'?'income':'an expense')+'.</label>' : '') + '</td>' +
       '<td><input type="number" step="0.01" class="imp-amt" value="'+(row.amountCents/100)+'"></td>' +
       '<td><input type="number" step="0.01" class="imp-tax" value="'+(row.taxCents?row.taxCents/100:'')+'" placeholder="0.00"></td>' +
       '<td><select class="imp-type">'+typeOpts+'</select></td>' +
-      '<td><select class="imp-cat">'+categorySelect(row.category||'Other')+'</select></td></tr>';
+      '<td><select class="imp-cat">'+categorySelect(row.suggestion ? row.suggestion.category : (row.category||'Other'))+'</select>' +
+        (row.suggestion ? '<div class="suggflag">✦ Suggested'+(row.suggestion.source==='history'?' from your past entries':'')+': '+esc(row.suggestion.category)+'</div>' : '') + '</td></tr>';
   }).join('');
   const skippedCount = IMPORT_ROWS.filter(x => !x.ok).length;
   openModal('<h2>Check the rows, then import</h2><div class="error" id="mErr"></div>' +
@@ -1699,10 +1701,11 @@ async function loadReports(){
   ]);
   const catRows = Object.keys(pl.expensesByCategory).sort().map(k =>
     '<tr><td>'+esc(k)+'</td><td class="right">'+fmt(pl.expensesByCategory[k])+'</td></tr>').join('');
-  const agedRow = (name, bk, bold) => '<tr><td>'+(bold?'<strong>':'')+esc(name)+(bold?'</strong>':'')+'</td>' +
+  const agedRow = (name, bk, totalCents, bold) => '<tr><td>'+(bold?'<strong>':'')+esc(name)+(bold?'</strong>':'')+'</td>' +
     '<td class="right">'+fmt(bk.current)+'</td><td class="right">'+fmt(bk.d1_30)+'</td><td class="right">'+fmt(bk.d31_60)+'</td>' +
-    '<td class="right">'+fmt(bk.d61_90)+'</td><td class="right">'+fmt(bk.d90plus)+'</td></tr>';
-  const agedRows = aged.rows.map(r => agedRow(r.customerName || 'Customer', r.buckets, false)).join('');
+    '<td class="right">'+fmt(bk.d61_90)+'</td><td class="right">'+fmt(bk.d90plus)+'</td>' +
+    '<td class="right">'+(bold?'<strong>':'')+fmt(totalCents)+(bold?'</strong>':'')+'</td></tr>';
+  const agedRows = aged.rows.map(r => agedRow(r.customerName || 'Customer', r.buckets, r.totalCents, false)).join('');
   $('#reportOut').innerHTML =
     '<h2>Profit &amp; loss</h2><p class="small muted">'+esc(pl.from||'All dates')+' to '+esc(pl.to||'today')+' · amounts before sales tax</p>' +
     '<table class="list">' +
@@ -1727,8 +1730,8 @@ async function loadReports(){
     '<tr><td>You still owe vendors (unpaid bill balances)</td><td class="right">− '+fmt(snap.payablesCents)+'</td></tr>' +
     '<tr><td><strong>Net position (bank + owed to you − owed by you)</strong></td><td class="right"><strong>'+fmt(snap.netCents)+'</strong></td></tr></table>' +
     '<h2 style="margin-top:26px">Aged receivables — who owes you, and how late</h2>' +
-    (aged.rows.length ? '<table class="list"><tr><th>Customer</th><th class="right">Not yet due</th><th class="right">1–30 days late</th><th class="right">31–60</th><th class="right">61–90</th><th class="right">90+</th></tr>' +
-      agedRows + agedRow('Total', aged.totals, true) + '</table>'
+    (aged.rows.length ? '<table class="list"><tr><th>Customer</th><th class="right">Not yet due</th><th class="right">1–30 days late</th><th class="right">31–60</th><th class="right">61–90</th><th class="right">90+</th><th class="right">Total</th></tr>' +
+      agedRows + agedRow('Total', aged.totals, aged.totalCents, true) + '</table>'
       : '<p class="muted">Nobody owes you anything right now.</p>');
 }
 
