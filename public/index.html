@@ -163,6 +163,14 @@
   .donutlegend td{padding:5px 2px;border-bottom:1px solid var(--border)}
   .donutrow{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 2px;border-bottom:1px solid var(--border)}
   .donutrow i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
+  .hbar{display:flex;align-items:center;gap:10px;padding:4px 0}
+  .hbar .hn{flex:0 0 32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hbar .ht{flex:1;display:block;background:#eef2f7;border-radius:6px;height:14px;overflow:hidden}
+  .hbar .hf{display:block;height:100%;background:#0A1B3D;border-radius:6px}
+  .hbar .hv{font-weight:700;white-space:nowrap}
+  .hbar.alt .hf{background:#F97316}
+  .chartgrid{display:grid;grid-template-columns:1fr;gap:8px}
+  @media(min-width:900px){.chartgrid{grid-template-columns:3fr 2fr}}
   .impwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .impwrap table.list{min-width:760px}
   .impwrap input,.impwrap select{padding:7px 8px}
@@ -827,7 +835,49 @@ async function renderCustomers(){
     '<button class="btn danger small" onclick="customerDelete(\''+x.id+'\')">Delete</button></td></tr>').join('');
   $('#viewRoot').innerHTML = head('Customers', '<button class="btn" onclick="customerForm()">+ New customer</button>') +
     '<div class="card">' + (rows ? '<table class="list"><tr><th>Name</th><th>Contact</th><th>Address</th><th></th></tr>'+rows+'</table>'
-                                 : '<p class="muted">No customers yet.</p>') + '</div>';
+                                 : '<p class="muted">No customers yet.</p>') + '</div>' +
+    '<div class="card"><h2>Import customers from a file</h2>' +
+    '<p class="muted">Have your customers in a spreadsheet? Save it as a CSV file whose first row is the headings — a Name column is required; Contact, Email, Phone and Address columns are used when present.</p>' +
+    '<div class="row"><div><input id="custCsv" type="file" accept=".csv,text/csv"></div>' +
+    '<div><button class="btn secondary" onclick="customersImport()">Import customers</button></div></div>' +
+    '<div id="custImpMsg" class="small" style="margin-top:8px"></div></div>';
+}
+function parseCSVText(text){
+  const rows = []; let row = [], cur = '', q = false;
+  for(let i = 0; i < text.length; i++){
+    const ch = text[i];
+    if(q){ if(ch === '"'){ if(text[i+1] === '"'){ cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if(ch === '"') q = true;
+    else if(ch === ','){ row.push(cur); cur = ''; }
+    else if(ch === '\n'){ row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if(ch !== '\r') cur += ch;
+  }
+  if(cur !== '' || row.length){ row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim() !== ''));
+}
+async function customersImport(){
+  const f = $('#custCsv').files[0];
+  const msg = $('#custImpMsg');
+  if(!f){ msg.textContent = 'Choose a CSV file first.'; return; }
+  const rows = parseCSVText(await f.text());
+  if(rows.length < 2){ msg.textContent = 'That file has no customer rows — the first row should be the column headings.'; return; }
+  const headRow = rows[0].map(h => String(h).trim().toLowerCase());
+  const col = (...names) => { for(const n of names){ const i = headRow.indexOf(n); if(i >= 0) return i; } return -1; };
+  const ci = { name: col('name','customer','customer name','company','business name'), contact: col('contact','contact person'), email: col('email','e-mail','email address'), phone: col('phone','phone number','tel','mobile'), address: col('address','billing address') };
+  if(ci.name < 0){ msg.textContent = 'I could not find a Name column in that file.'; return; }
+  let added = 0, skipped = 0;
+  msg.textContent = 'Importing…';
+  for(const r of rows.slice(1)){
+    const get = i => i >= 0 ? String(r[i] || '').trim() : '';
+    const name = get(ci.name);
+    if(!name){ skipped++; continue; }
+    try{ await apiSend('/api/customers', 'POST', { name, contact: get(ci.contact), email: get(ci.email), phone: get(ci.phone), address: get(ci.address) }); added++; }
+    catch(e){ skipped++; }
+  }
+  const note = 'Imported ' + added + ' customer' + (added === 1 ? '' : 's') + (skipped ? ' · skipped ' + skipped + ' row' + (skipped === 1 ? '' : 's') : '') + '.';
+  await renderCustomers();
+  const m2 = $('#custImpMsg');
+  if(m2) m2.textContent = note;
 }
 function customerForm(id){
   const x = CUSTOMERS.find(c => c.id===id) || {};
@@ -1683,6 +1733,15 @@ async function incomeDelete(id){
   await apiSend('/api/incomes/'+id,'DELETE',{}); renderIncomes();
 }
 
+function hbarRows(rows, nameOf, centsOf, alt){
+  if(!rows.length) return '';
+  const max = Math.max(1, ...rows.map(centsOf));
+  return rows.slice(0, 8).map(r =>
+    '<div class="hbar'+(alt?' alt':'')+'"><span class="hn">'+esc(nameOf(r))+'</span>' +
+    '<span class="ht"><span class="hf" style="width:'+Math.max(2, Math.round(centsOf(r)/max*100))+'%"></span></span>' +
+    '<span class="hv">'+fmt(centsOf(r))+'</span></div>').join('');
+}
+
 /* ---------------- reports ---------------- */
 async function renderReports(){
   $('#viewRoot').innerHTML = head('Reports') +
@@ -1707,11 +1766,16 @@ async function loadReports(){
      blank while the fetches ran, which read as a tall empty gap) and
      fetch the four reports in parallel instead of one after another. */
   $('#reportOut').innerHTML = '<p class="muted" style="padding:24px 0">Loading reports…</p>';
-  const [pl, tx, snap, aged] = await Promise.all([
+  const [pl, tx, snap, aged, bs, cf, agedP, ibc, pbv] = await Promise.all([
     apiGet('/api/reports/pl'+qs),
     apiGet('/api/reports/tax'+qs),
     apiGet('/api/reports/snapshot'),
     apiGet('/api/reports/aged'),
+    apiGet('/api/reports/balancesheet'+qs),
+    apiGet('/api/reports/cashflow'+qs),
+    apiGet('/api/reports/agedpayables'),
+    apiGet('/api/reports/incomebycustomer'+qs),
+    apiGet('/api/reports/purchasesbyvendor'+qs),
   ]);
   const catRows = Object.keys(pl.expensesByCategory).sort().map(k =>
     '<tr><td>'+esc(k)+'</td><td class="right">'+fmt(pl.expensesByCategory[k])+'</td></tr>').join('');
@@ -1729,6 +1793,13 @@ async function loadReports(){
     (catRows || '<tr><td class="muted">No expenses in this period</td><td></td></tr>') +
     '<tr><td><strong>Total expenses</strong></td><td class="right"><strong>'+fmt(pl.expensesCents)+'</strong></td></tr>' +
     '<tr><td><strong>Net profit</strong></td><td class="right"><strong>'+fmt(pl.netProfitCents)+'</strong></td></tr></table>' +
+    (() => {
+      const catArr = Object.keys(pl.expensesByCategory).map(k => ({ category: k, amountCents: pl.expensesByCategory[k] })).sort((a,b) => b.amountCents - a.amountCents);
+      if(!catArr.length) return '';
+      const top = catArr.slice(0, 6);
+      if(catArr.length > 6) top.push({ category: 'Other', amountCents: catArr.slice(6).reduce((sum,c) => sum + c.amountCents, 0) });
+      return '<h2 style="margin-top:26px">Where the money went — this period</h2><div style="max-width:430px">'+donutSVG(top)+'</div>';
+    })() +
     '<h2 style="margin-top:26px" id="taxReportHead">GST/HST report</h2>' +
     '<table class="list">' +
     '<tr><td>GST/HST collected on sales</td><td class="right">'+fmt(tx.federalCollectedCents)+'</td></tr>' +
@@ -1746,7 +1817,50 @@ async function loadReports(){
     '<h2 style="margin-top:26px">Aged receivables — who owes you, and how late</h2>' +
     (aged.rows.length ? '<table class="list"><tr><th>Customer</th><th class="right">Not yet due</th><th class="right">1–30 days late</th><th class="right">31–60</th><th class="right">61–90</th><th class="right">90+</th><th class="right">Total</th></tr>' +
       agedRows + agedRow('Total', aged.totals, aged.totalCents, true) + '</table>'
-      : '<p class="muted">Nobody owes you anything right now.</p>');
+      : '<p class="muted">Nobody owes you anything right now.</p>') +
+    '<h2 style="margin-top:26px">Cash flow — money that actually moved</h2>' +
+    '<p class="small muted">'+esc(cf.from||'All dates')+' to '+esc(cf.to||'today')+' · cash basis: payments and bills count when the money moved, not when they were issued.</p>' +
+    (cf.monthly.length ? barChartSVG(cf.monthly) : '') +
+    '<table class="list">' +
+    '<tr><td>Invoice payments received</td><td class="right">'+fmt(cf.paymentsInCents)+'</td></tr>' +
+    '<tr><td>Other income received</td><td class="right">'+fmt(cf.otherIncomeInCents)+'</td></tr>' +
+    '<tr><td><strong>Total money in</strong></td><td class="right"><strong>'+fmt(cf.moneyInCents)+'</strong></td></tr>' +
+    '<tr><td>Expenses paid</td><td class="right">− '+fmt(cf.expensesOutCents)+'</td></tr>' +
+    '<tr><td>Bill payments made</td><td class="right">− '+fmt(cf.billPaymentsOutCents)+'</td></tr>' +
+    '<tr><td><strong>Total money out</strong></td><td class="right"><strong>− '+fmt(cf.moneyOutCents)+'</strong></td></tr>' +
+    '<tr><td><strong>Net cash flow</strong></td><td class="right"><strong>'+fmt(cf.netCents)+'</strong></td></tr>' +
+    '<tr><td class="muted">Bank at start of period</td><td class="right muted">'+fmt(cf.openingBankCents)+'</td></tr>' +
+    '<tr><td class="muted">Bank at end of period</td><td class="right muted">'+fmt(cf.closingBankCents)+'</td></tr></table>' +
+    '<h2 style="margin-top:26px">Balance sheet — as of '+esc(bs.asOf)+'</h2>' +
+    '<p class="small muted">A simple balance sheet built from your VayloBooks records: what the business has, what it owes, and what it is worth.</p>' +
+    '<table class="list">' +
+    '<tr><td colspan="2"><strong>What you have (assets)</strong></td></tr>' +
+    '<tr><td>Money in the bank</td><td class="right">'+fmt(bs.assets.bankCents)+'</td></tr>' +
+    '<tr><td>Customers owe you</td><td class="right">'+fmt(bs.assets.receivablesCents)+'</td></tr>' +
+    (bs.assets.taxRefundCents ? '<tr><td>GST/HST refund expected from the CRA</td><td class="right">'+fmt(bs.assets.taxRefundCents)+'</td></tr>' : '') +
+    '<tr><td><strong>Total assets</strong></td><td class="right"><strong>'+fmt(bs.totalAssetsCents)+'</strong></td></tr>' +
+    '<tr><td colspan="2"><strong>What you owe (liabilities)</strong></td></tr>' +
+    '<tr><td>You owe vendors</td><td class="right">'+fmt(bs.liabilities.payablesCents)+'</td></tr>' +
+    (bs.liabilities.taxOwingCents ? '<tr><td>GST/HST owing to the CRA</td><td class="right">'+fmt(bs.liabilities.taxOwingCents)+'</td></tr>' : '') +
+    '<tr><td><strong>Total liabilities</strong></td><td class="right"><strong>'+fmt(bs.totalLiabilitiesCents)+'</strong></td></tr>' +
+    '<tr><td><strong>Owner’s equity (assets − liabilities)</strong></td><td class="right"><strong>'+fmt(bs.equityCents)+'</strong></td></tr></table>' +
+    '<h2 style="margin-top:26px">Aged payables — who you owe, and how late</h2>' +
+    (agedP.rows.length ? '<table class="list"><tr><th>Vendor</th><th class="right">Not yet due</th><th class="right">1–30 days late</th><th class="right">31–60</th><th class="right">61–90</th><th class="right">90+</th><th class="right">Total</th></tr>' +
+      agedP.rows.map(r => agedRow(r.vendorName || 'Vendor', r.buckets, r.totalCents, false)).join('') +
+      agedRow('Total', agedP.totals, agedP.totalCents, true) + '</table>'
+      : '<p class="muted">You do not owe any vendor right now.</p>') +
+    '<h2 style="margin-top:26px">Income by customer</h2>' +
+    (ibc.rows.length ? '<table class="list"><tr><th>Customer</th><th class="right">Invoices</th><th class="right">Revenue</th><th class="right">Total incl. tax</th></tr>' +
+      ibc.rows.map(r => '<tr><td>'+esc(r.customerName || 'Customer')+'</td><td class="right">'+r.invoiceCount+'</td><td class="right">'+fmt(r.revenueCents)+'</td><td class="right">'+fmt(r.totalCents)+'</td></tr>').join('') +
+      '<tr><td><strong>Total</strong></td><td class="right"></td><td class="right"><strong>'+fmt(ibc.totalRevenueCents)+'</strong></td><td class="right"><strong>'+fmt(ibc.totalCents)+'</strong></td></tr></table>' +
+      hbarRows(ibc.rows, r => r.customerName || 'Customer', r => r.revenueCents, false)
+      : '<p class="muted">No invoices issued in this period.</p>') +
+    '<h2 style="margin-top:26px">Purchases by vendor</h2>' +
+    (pbv.rows.length ? '<table class="list"><tr><th>Vendor</th><th class="right">Bills</th><th class="right">Purchases</th><th class="right">Total incl. tax</th></tr>' +
+      pbv.rows.map(r => '<tr><td>'+esc(r.vendorName || 'Vendor')+'</td><td class="right">'+r.billCount+'</td><td class="right">'+fmt(r.purchasesCents)+'</td><td class="right">'+fmt(r.totalCents)+'</td></tr>').join('') +
+      '<tr><td><strong>Total</strong></td><td class="right"></td><td class="right"><strong>'+fmt(pbv.totalPurchasesCents)+'</strong></td><td class="right"><strong>'+fmt(pbv.totalCents)+'</strong></td></tr></table>' +
+      hbarRows(pbv.rows, r => r.vendorName || 'Vendor', r => r.purchasesCents, true)
+      : '<p class="muted">No bills recorded in this period.</p>');
 }
 
 /* ---------------- settings ---------------- */
