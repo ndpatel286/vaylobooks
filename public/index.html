@@ -6,11 +6,16 @@
 <title>VayloBooks — Simple accounting for Canadian small businesses</title>
 <meta name="description" content="VayloBooks is simple accounting built for Canadian small businesses: invoicing, expenses, and automatic GST/HST tracking for all 13 provinces. Free during early access.">
 <link rel="canonical" href="https://vaylobooks.com/">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:image" content="https://vaylobooks.com/og-image.png">
 <meta property="og:title" content="VayloBooks — Simple accounting for Canadian small businesses">
 <meta property="og:description" content="VayloBooks is simple accounting built for Canadian small businesses: invoicing, expenses, and automatic GST/HST tracking for all 13 provinces. Free during early access.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://vaylobooks.com/">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://vaylobooks.com/og-image.png">
 <meta name="twitter:title" content="VayloBooks — Simple accounting for Canadian small businesses">
 <meta name="twitter:description" content="VayloBooks is simple accounting built for Canadian small businesses: invoicing, expenses, and automatic GST/HST tracking for all 13 provinces. Free during early access.">
 <style>
@@ -40,7 +45,8 @@
   .notice{background:#FFF7ED;color:var(--accent-dark);border:1px solid #FED7AA;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
   /* header */
   header.topbar{background:var(--navy);color:#fff;padding:0 18px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:20}
-  .logo{font-size:22px;font-weight:800;letter-spacing:-.02em;padding:14px 0;color:#fff;text-decoration:none;white-space:nowrap}
+  .logo{display:inline-flex;align-items:center;gap:9px;font-size:22px;font-weight:800;letter-spacing:-.02em;padding:14px 0;color:#fff;text-decoration:none;white-space:nowrap}
+  .logomark{width:34px;height:34px;border-radius:9px;display:block}
   .logo span{color:var(--accent-vivid)}
   nav.mainnav{display:flex;gap:2px;flex-wrap:wrap;margin-left:auto}
   nav.mainnav button{background:none;border:none;color:#c9d6ee;padding:10px 12px;border-radius:8px;font-weight:600}
@@ -161,7 +167,7 @@
 
 <header class="topbar" id="topbar">
   <img id="bizLogo" class="hidden" alt="">
-  <a class="logo" href="/">Vaylo<span>Books</span></a>
+  <a class="logo" href="/"><img class="logomark" src="/logo-mark.png" alt="">Vaylo<span>Books</span></a>
   <nav class="mainnav hidden" id="appNav">
     <button data-view="dashboard">Dashboard</button>
     <button data-view="invoices">Invoices</button>
