@@ -917,6 +917,31 @@ async function smoke() {
       assert.strictEqual((await req('GET', '/api/incomes')).data.incomes.length, incomesBefore, 'no double-counted income');
     });
 
+    await checkAsync('HTTP v5.1: aged receivables and cash-flow on the demo seed are exact', async () => {
+      const demo = require('../lib/demo');
+      const reports = require('../lib/reports');
+      const tax = require('../lib/tax');
+      const fakeStore = { db: { data: {} }, save: async () => {} };
+      demo.seedDemoData(fakeStore, 'qa-user');
+      const data = fakeStore.db.data['qa-user'];
+      const aged = reports.computeAgedReceivables(data, tax.todayString());
+      assert.strictEqual(aged.totalCents, 87010);
+      assert.strictEqual(aged.totals.current, 36160);
+      assert.strictEqual(aged.totals.d1_30, 50850);
+      const northwood = aged.rows.find(r => r.customerName === 'Northwood Dental');
+      assert.ok(northwood && northwood.buckets.d1_30 === 50850 && northwood.totalCents === 50850);
+      const dash = reports.computeDashboard(data);
+      assert.strictEqual(dash.cashflow.overdueInCents, 50850);
+      assert.strictEqual(dash.cashflow.inCents, 36160);
+      assert.strictEqual(dash.cashflow.outCents, 27460);
+      assert.strictEqual(dash.cashflow.netCents, 59550);
+    });
+
+    await checkAsync('HTTP v5.1: page carries the donut-legend row styling', async () => {
+      const page = await req('GET', '/');
+      assert.ok(page.text.includes('.donutrow{'), 'donutrow CSS present');
+    });
+
     await checkAsync('HTTP v5: dashboard carries a consistent cash-flow outlook', async () => {
       const d = await req('GET', '/api/dashboard');
       assert.strictEqual(d.status, 200);
