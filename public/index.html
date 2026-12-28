@@ -1188,14 +1188,26 @@ async function invoiceOpen(id){
       '<div><label>Date</label><input id="payDate" type="date" value="'+today()+'"></div>' +
       '<div><label>Method</label><select id="payMethod"><option>E-transfer</option><option>Cash</option><option>Cheque</option><option>Card</option><option>Bank transfer</option><option>Other</option></select></div></div>' +
       '<button class="btn" style="margin-top:10px" onclick="paymentAdd(\''+inv.id+'\')">Record payment</button>' : '') +
+    ((inv.reminders && inv.reminders.length) ? '<p class="small muted" style="margin-top:14px">📬 Reminders sent: ' +
+      inv.reminders.map(r => esc(r.date) + (r.via === 'auto' ? ' (automatic)' : ' (by you)') + (r.delivered === false ? ' — email not delivered' : '')).join(' · ') + '</p>' : '') +
     '<div class="row" style="margin-top:20px">' +
       ((cust.email && inv.storedStatus!=='cancelled') ? '<button class="btn" onclick="invoiceEmail(\''+inv.id+'\')">Email to customer</button>' : '') +
+      ((cust.email && inv.storedStatus==='sent' && c.balanceCents>0) ? '<button class="btn secondary" onclick="invoiceRemind(\''+inv.id+'\')">Send reminder</button>' : '') +
       '<button class="btn secondary" onclick="invoiceForm(\''+inv.id+'\')">Edit</button>' +
       '<a class="btn secondary" target="_blank" href="/invoice/'+inv.id+'/print">Print / PDF</a>' +
       '<button class="btn secondary" onclick="invoiceDuplicate(\''+inv.id+'\')">Duplicate</button>' +
       '<button class="btn danger" onclick="invoiceDelete(\''+inv.id+'\')">Delete</button>' +
       '<button class="btn secondary" onclick="closeModal()">Close</button>' +
     '</div>');
+}
+async function invoiceRemind(id){
+  try{
+    const r = await apiSend('/api/invoices/'+id+'/remind','POST',{});
+    if(r.devMode) alert('Email is not switched on in this workspace, so no email was actually sent. The reminder link was written to the server log instead (dev mode). The reminder is still recorded on the invoice.');
+    else if(r.emailed) alert('Reminder emailed to the customer, with a secure view-only link to the invoice.');
+    else alert('The reminder could not be sent just now. Please try again in a moment.');
+    closeModal(); renderInvoices();
+  }catch(err){ alert(err.message); }
 }
 async function invoiceEmail(id){
   try{
@@ -1989,6 +2001,12 @@ async function renderSettings(){
     '<div class="row"><div><label>Estimate number prefix</label><input id="bEstPrefix" value="'+esc(b.estimatePrefix||'EST')+'"></div>' +
     '<div><label>Next estimate number</label><input id="bEstNext" type="number" value="'+esc(b.nextEstimateNumber||1001)+'"></div>' +
     '<div><label>Accent colour (invoices, statements, header)</label><input id="bAccent" type="color" value="'+esc(/^#[0-9a-fA-F]{6}$/.test(b.accentColor||'')?b.accentColor:'#F97316')+'" style="max-width:120px;padding:4px"></div></div>' +
+    '<div style="border-top:1px solid var(--border);margin-top:18px;padding-top:14px"><strong>Payment reminders</strong>' +
+    '<p class="small muted" style="margin:4px 0 10px">When this is on, VayloBooks emails your customer a friendly reminder when an invoice is overdue — and again every few days while it stays unpaid. You can also send one yourself from any invoice.</p>' +
+    '<label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="bReminders" style="width:auto"'+((b.reminders&&b.reminders.enabled)?' checked':'')+'> Email reminders automatically</label>' +
+    '<div class="row" style="margin-top:10px"><div><label>Remind again every</label><select id="bRemInterval">' +
+    [3,7,14].map(d => '<option value="'+d+'"'+(((b.reminders&&b.reminders.intervalDays)||7)===d?' selected':'')+'>'+d+' days</option>').join('') +
+    '</select></div></div></div>' +
     '<button class="btn" style="margin-top:16px" onclick="businessSave()">Save business details</button></div>' +
     '<div class="card"><h2>Business logo</h2><div class="error" id="lErr"></div><div class="notice" id="lOk"></div>' +
     (b.logoFile ? '<p><img src="/api/business/logo" alt="Your logo" style="max-height:70px;max-width:260px"> </p>' : '<p class="muted">No logo yet. It appears on your invoices, statements and at the top of the app.</p>') +
@@ -2005,7 +2023,8 @@ async function businessSave(){
     province: $('#bProv').value, address: $('#bAddress').value, taxNumber: $('#bTaxNum').value,
     invoicePrefix: $('#bPrefix').value, nextInvoiceNumber: parseInt($('#bNext').value,10),
     estimatePrefix: $('#bEstPrefix').value, nextEstimateNumber: parseInt($('#bEstNext').value,10),
-    accentColor: $('#bAccent').value, defaultTaxOption: 'full' };
+    accentColor: $('#bAccent').value, defaultTaxOption: 'full',
+    reminders: { enabled: $('#bReminders').checked, intervalDays: parseInt($('#bRemInterval').value, 10) || 7 } };
   try{
     const r = await apiSend('/api/business','PUT',body);
     CURRENT_BIZ = r.business; TAX = await apiGet('/api/taxrates');
