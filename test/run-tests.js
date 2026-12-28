@@ -811,7 +811,10 @@ async function smoke() {
       for (const s of ['Watch 2-Minute Demo', 'About VayloBooks', 'Contact Us', 'Privacy Policy', 'Terms of Service',
         'Security &amp; Your Data', 'hello@vaylobooks.com', 'Made for Canada — shown, not just said',
         'Maple Lane Bakery', '$587.60', '$67.60', '$191.75', '$147.68', '$44.07',
-        'Railway cloud servers in the US East region', 'scrypt hash', 'Last updated December 2026', '#F97316']) {
+        'Railway cloud servers in the US East region', 'scrypt hash', 'Last updated December 2026', '#F97316',
+        'Invoicing &amp; bookkeeping — with Canadian tax handled for you', 'id="authBtns"', 'Create free account',
+        'How it works', 'Free — forever', 'Frequently asked questions', 'Is VayloBooks really free?',
+        'What should a Canadian invoice include?', 'FAQPage', 'Your first invoice is about two minutes away']) {
         assert.ok(r.text.includes(s), 'landing page should contain: ' + s);
       }
     });
