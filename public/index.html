@@ -40,6 +40,7 @@
   .btn.small{padding:6px 12px;font-size:14px;border-radius:8px}
   .btn:disabled{opacity:.55;cursor:default}
   .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-bottom:16px}
+  .card,.modal .box{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .muted{color:var(--muted)} .small{font-size:13px} .right{text-align:right}
   .row{display:flex;gap:12px;flex-wrap:wrap} .row>*{flex:1;min-width:140px}
   .error{background:#fdecea;color:var(--red);border:1px solid #f5c6c0;border-radius:10px;padding:10px 14px;margin:12px 0;display:none}
@@ -160,6 +161,8 @@
   .donutlegend{flex:1;min-width:210px}
   .donutlegend table{width:100%;border-collapse:collapse;font-size:14px}
   .donutlegend td{padding:5px 2px;border-bottom:1px solid var(--border)}
+  .donutrow{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 2px;border-bottom:1px solid var(--border)}
+  .donutrow i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
   .impwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .impwrap table.list{min-width:760px}
   .impwrap input,.impwrap select{padding:7px 8px}
@@ -1568,7 +1571,11 @@ async function importConfirm(){
     const r = await apiSend('/api/import/confirm','POST',{ rows });
     closeModal();
     const created = (r.expenses || 0) + (r.incomes || 0);
-    alert('Imported ' + created + ' row' + (created===1?'':'s') + (r.matched ? ' · ' + r.matched + ' recorded as payment' + (r.matched===1?'':'s') : '') + (r.skipped ? ' · ' + r.skipped + ' skipped' : '') + '.');
+    const parts = [];
+    if (created) parts.push('Imported ' + created + ' row' + (created===1?'':'s'));
+    if (r.matched) parts.push(r.matched + ' recorded as payment' + (r.matched===1?'':'s'));
+    if (r.skipped) parts.push(r.skipped + ' skipped');
+    alert((parts.length ? parts.join(' · ') : 'Nothing was imported') + '.');
     renderExpenses();
   }catch(err){ showErr($('#mErr'), err.message); }
 }
