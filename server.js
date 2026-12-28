@@ -11,6 +11,7 @@ const { Store } = require('./lib/store');
 const auth = require('./lib/auth');
 const demo = require('./lib/demo');
 const reminders = require('./lib/reminders');
+const accounts = require('./lib/accounts');
 const tax = require('./lib/tax');
 const reports = require('./lib/reports');
 const recurring = require('./lib/recurring');
@@ -1208,6 +1209,29 @@ async function handleApi(req, res, url, user) {
     const created = runRecurring(data);
     if (created.length) await store.save();
     return json(res, 200, reports.computeDashboard(data));
+  }
+  if (resource === 'accounts' && method === 'GET') {
+    return json(res, 200, {
+      chart: accounts.computeChartOfAccounts(data),
+      reconciliation: accounts.computeReconciliation(data),
+    });
+  }
+  if (resource === 'reconcile' && method === 'POST') {
+    const body = await readBody(req);
+    const flag = body.reconciled === true;
+    let target = null;
+    if (body.kind === 'invoicePayment' || body.kind === 'billPayment') {
+      const doc = (body.kind === 'invoicePayment' ? data.invoices : data.bills).find(d => d.id === body.id);
+      if (doc) target = (doc.payments || []).find(pay => pay.id === body.paymentId) || null;
+    } else if (body.kind === 'expense') {
+      target = data.expenses.find(e => e.id === body.id) || null;
+    } else if (body.kind === 'income') {
+      target = data.incomes.find(e => e.id === body.id) || null;
+    }
+    if (!target) return json(res, 404, { error: 'That transaction could not be found.' });
+    target.reconciled = flag;
+    await store.save();
+    return json(res, 200, { ok: true, reconciliation: accounts.computeReconciliation(data) });
   }
   if (resource === 'reports' && method === 'GET') {
     const kind = parts[2];
