@@ -1062,7 +1062,30 @@ async function handleApi(req, res, url, user) {
     }
   }
 
-  /* ---- CSV statement import (v4) ---- */
+  /* ---- CSV statement import (v4; matching added in v5) ---- */
+  function findImportMatch(r, data) {
+    // A statement line that exactly equals the open balance of an invoice
+    // (money in) or a bill (money out) is almost certainly that payment.
+    const todayS = tax.todayString();
+    if (r.flow === 'in' || (!r.flow && r.type === 'income')) {
+      for (const inv of data.invoices || []) {
+        if (inv.storedStatus !== 'sent') continue;
+        const c = tax.computeInvoice(inv, todayS);
+        if (c.balanceCents > 0 && c.balanceCents === r.amountCents)
+          return { kind: 'invoice', id: inv.id, label: 'Invoice ' + (inv.number || '') + (inv.customerName ? ' · ' + inv.customerName : '') };
+      }
+    }
+    if (r.flow === 'out' || (!r.flow && r.type === 'expense')) {
+      for (const bill of data.bills || []) {
+        if (bill.storedStatus === 'draft' || bill.storedStatus === 'cancelled') continue;
+        const c = tax.computeBill(bill, todayS);
+        if (c.balanceCents > 0 && c.balanceCents === r.amountCents)
+          return { kind: 'bill', id: bill.id, label: 'Bill' + (bill.number ? ' ' + bill.number : '') + (bill.vendorName ? ' · ' + bill.vendorName : '') };
+      }
+    }
+    return null;
+  }
+
   if (resource === 'import' && method === 'POST') {
     const body = await readBody(req);
     if (id === 'preview') {
@@ -1071,6 +1094,7 @@ async function handleApi(req, res, url, user) {
       const parsed = csvimport.parseStatement(String(body.csv || ''));
       const rows = parsed.rows.map(r => Object.assign({}, r, {
         duplicate: r.ok ? csvimport.findDuplicate(r, data) : null,
+        match: r.ok ? findImportMatch(r, data) : null,
       }));
       return json(res, 200, { headerFound: parsed.headerFound, rows });
     }
@@ -1081,7 +1105,25 @@ async function handleApi(req, res, url, user) {
       let nExpenses = 0;
       let nIncomes = 0;
       let nSkipped = 0;
+      let nMatched = 0;
       for (const r of rowsIn) {
+        const pm = r && r.payMatch;
+        if (pm && (pm.kind === 'invoice' || pm.kind === 'bill')) {
+          // Record the statement line as the payment for the matched
+          // invoice/bill instead of creating a new income/expense (which
+          // would double-count it).
+          const coll = pm.kind === 'invoice' ? data.invoices : data.bills;
+          const target = coll.find(x => x.id === pm.id);
+          const mDate = cleanDate(r.date);
+          const mAmount = cents(r.amountCents);
+          const c = target ? (pm.kind === 'invoice' ? tax.computeInvoice(target, tax.todayString()) : tax.computeBill(target, tax.todayString())) : null;
+          if (target && c && mDate && mAmount > 0 && mAmount <= c.balanceCents) {
+            target.payments = target.payments || [];
+            target.payments.push({ id: auth.newId(), amountCents: mAmount, date: mDate, method: 'Bank import', createdAt: new Date().toISOString() });
+            nMatched++;
+          } else nSkipped++;
+          continue;
+        }
         const type = r && r.type;
         const date = cleanDate(r && r.date);
         const amountCents = cents(r && r.amountCents);
@@ -1110,8 +1152,8 @@ async function handleApi(req, res, url, user) {
           nIncomes++;
         }
       }
-      if (nExpenses || nIncomes) await store.save();
-      return json(res, 200, { ok: true, expenses: nExpenses, incomes: nIncomes, skipped: nSkipped });
+      if (nExpenses || nIncomes || nMatched) await store.save();
+      return json(res, 200, { ok: true, expenses: nExpenses, incomes: nIncomes, matched: nMatched, skipped: nSkipped });
     }
   }
 
